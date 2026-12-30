@@ -1,0 +1,338 @@
+"""Canonical toy Transformer architectures for modular-addition grokking.
+
+Global context:
+    Implements the two canonical Track 1A architectures verbatim (zero task-specific
+    shortcuts) plus clean Track 2 controlled geometric switches:
+      1. `NandaTransformer`: 1-layer causal ReLU decoder, no LayerNorm, bias-free
+         projections (226,048 params for p=113, matching Janati et al. 2026
+         arXiv:2608.07436 / `Na00s/muon-grokking` and Nanda et al. 2023 arXiv:2301.05217).
+      2. `PowerTransformer`: 2-layer Pre-LN causal GELU decoder (422,784 params for
+         p=97, matching Power et al. 2022 arXiv:2201.02177, `ironjr/grokfast`, and
+         `NiftyliuS/cliptogrok`), optimized with pre-allocated causal masks and fused
+         `F.scaled_dot_product_attention` while preserving exact parameter naming.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Optional
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from fastgrok.config import ModelConfig
+from fastgrok.vendor.norms import project_to_sphere
+
+
+def _unit_sphere_project(x: torch.Tensor, eps: float = 1e-12) -> torch.Tensor:
+    """Project hidden vectors onto the unit L2 sphere (Track 2 Yildirim 2603.05228 Eq. 3)."""
+    return x / x.norm(dim=-1, keepdim=True).clamp(min=eps)
+
+
+@dataclass
+class ForwardAux:
+    """Optional intermediate activations exposed for R2G loss and linear probes."""
+
+    final_hidden: torch.Tensor  # (B, d_model) representation at final token position
+    value_vectors: torch.Tensor  # (B, T, d_model) attention Value vectors from layer 0
+
+
+class CausalSelfAttention(nn.Module):
+    """Multi-head causal self-attention using fused PyTorch SDPA.
+
+    Local explanation:
+        Projects input `(B, T, C)` via fused `qkv_proj` into `(q, k, v)`, runs causal
+        scaled dot-product attention (`F.scaled_dot_product_attention(..., is_causal=True)`),
+        and applies `out_proj`. Exposes `v` on request for R2G repulsion loss.
+    Global context:
+        Using `F.scaled_dot_product_attention` eliminates per-step mask allocation
+        found in `ironjr/grokfast` and `NiftyliuS/cliptogrok` while remaining bit-level
+        consistent (within float32 tolerance) with explicit masked softmax attention.
+    """
+
+    def __init__(self, d_model: int, num_heads: int, bias: bool = False) -> None:
+        super().__init__()
+        if d_model % num_heads != 0:
+            raise ValueError(f"d_model={d_model} must be divisible by num_heads={num_heads}")
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.head_dim = d_model // num_heads
+        # Fused QKV linear projection (shape 3*d_model x d_model) matching Na00s & Power.
+        self.qkv_proj = nn.Linear(d_model, 3 * d_model, bias=bias)
+        self.out_proj = nn.Linear(d_model, d_model, bias=bias)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        return_v: bool = False,
+    ) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
+        B, T, C = x.shape
+        qkv = self.qkv_proj(x)
+        q, k, v = qkv.chunk(3, dim=-1)
+        v_flat = v if return_v else None
+        q = q.view(B, T, self.num_heads, self.head_dim).transpose(1, 2)
+        k = k.view(B, T, self.num_heads, self.head_dim).transpose(1, 2)
+        v_h = v.view(B, T, self.num_heads, self.head_dim).transpose(1, 2)
+        # Fused causal attention (PyTorch 2.x SDPA: zero mask tensor allocation per step).
+        attn_out = F.scaled_dot_product_attention(q, k, v_h, is_causal=True)
+        attn_out = attn_out.transpose(1, 2).contiguous().view(B, T, C)
+        return self.out_proj(attn_out), v_flat
+
+
+class NandaBlock(nn.Module):
+    """Unnormalized causal Transformer block (Nanda 2023 / Janati 2026)."""
+
+    def __init__(
+        self,
+        d_model: int,
+        num_heads: int,
+        d_mlp: int,
+        mlp_bias: bool = False,
+        spherical_residuals: bool = False,
+    ) -> None:
+        super().__init__()
+        self.spherical_residuals = spherical_residuals
+        self.attn = CausalSelfAttention(d_model, num_heads, bias=False)
+        self.mlp_in = nn.Linear(d_model, d_mlp, bias=mlp_bias)
+        self.mlp_out = nn.Linear(d_mlp, d_model, bias=mlp_bias)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        return_v: bool = False,
+    ) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
+        h_in = _unit_sphere_project(x) if self.spherical_residuals else x
+        a, v_flat = self.attn(h_in, return_v=return_v)
+        x = h_in + a
+        if self.spherical_residuals:
+            x = _unit_sphere_project(x)
+        m = self.mlp_out(F.relu(self.mlp_in(x)))
+        x = x + m
+        if self.spherical_residuals:
+            x = _unit_sphere_project(x)
+        return x, v_flat
+
+
+class NandaTransformer(nn.Module):
+    """1-layer unnormalized causal ReLU Transformer (Nanda 2023 / Janati 2026).
+
+    Global context:
+        With `d_model=128, num_heads=4, num_layers=1, d_mlp=512, mlp_bias=False`,
+        `vocab_size=114, num_classes=113, seq_len=3`, total parameter count is exactly
+        226,048 matching Janati et al. (2026, arXiv:2608.07436 Table 1).
+    """
+
+    def __init__(
+        self,
+        vocab_size: int,
+        num_classes: int,
+        seq_len: int,
+        cfg: ModelConfig,
+    ) -> None:
+        super().__init__()
+        self.cfg = cfg
+        self.vocab_size = vocab_size
+        self.num_classes = num_classes
+        self.seq_len = seq_len
+        self.token_embed = nn.Embedding(vocab_size, cfg.d_model)
+        self.pos_embed = nn.Embedding(seq_len, cfg.d_model)
+        self.layers = nn.ModuleList(
+            [
+                NandaBlock(
+                    d_model=cfg.d_model,
+                    num_heads=cfg.num_heads,
+                    d_mlp=cfg.d_mlp,
+                    mlp_bias=cfg.mlp_bias,
+                    spherical_residuals=cfg.spherical_residuals,
+                )
+                for _ in range(cfg.num_layers)
+            ]
+        )
+        self.unembed = nn.Linear(cfg.d_model, num_classes, bias=False)
+        self.register_buffer("positions", torch.arange(seq_len, dtype=torch.long), persistent=False)
+
+    def hidden_matrix_modules(self) -> list[nn.Linear]:
+        """Return hidden 2D linear modules eligible for Muon / Go-MUON updates."""
+        mods: list[nn.Linear] = []
+        for layer in self.layers:
+            mods.extend([layer.attn.qkv_proj, layer.attn.out_proj, layer.mlp_in, layer.mlp_out])
+        return mods
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        return_aux: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, ForwardAux]:
+        # Embed tokens + learned positions: (B, T, d_model).
+        h = self.token_embed(x) + self.pos_embed(self.positions[: x.shape[1]]).unsqueeze(0)
+        v0: Optional[torch.Tensor] = None
+        for idx, layer in enumerate(self.layers):
+            h, v = layer(h, return_v=(return_aux and idx == 0))
+            if idx == 0:
+                v0 = v
+        # Read out final token position (the '=' token).
+        final_h = h[:, -1, :]
+        if self.cfg.normalized_readout:
+            # Track 2 cosine readout: tau * Pi_S(h) @ Pi_S(W_U)^T (2603.05228 Eq. 5).
+            h_norm = _unit_sphere_project(final_h)
+            w_norm = _unit_sphere_project(self.unembed.weight)
+            logits = self.cfg.readout_tau * F.linear(h_norm, w_norm)
+        else:
+            logits = self.unembed(final_h)
+        if return_aux:
+            assert v0 is not None
+            return logits, ForwardAux(final_hidden=final_h, value_vectors=v0)
+        return logits
+
+
+class PowerBlock(nn.Module):
+    """Pre-LN causal GELU Transformer block matching Power 2022 / Grokfast / ClipToGrok."""
+
+    def __init__(
+        self,
+        d_model: int,
+        num_heads: int,
+        d_mlp: int,
+        spherical_residuals: bool = False,
+    ) -> None:
+        super().__init__()
+        self.spherical_residuals = spherical_residuals
+        self.ln_1 = nn.LayerNorm(d_model)
+        self.ln_2 = nn.LayerNorm(d_model)
+        self.attn = CausalSelfAttention(d_model, num_heads, bias=True)
+        self.mlp_in = nn.Linear(d_model, d_mlp, bias=True)
+        self.mlp_out = nn.Linear(d_mlp, d_model, bias=True)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        return_v: bool = False,
+    ) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
+        h_norm = _unit_sphere_project(x) if self.spherical_residuals else self.ln_1(x)
+        a, v_flat = self.attn(h_norm, return_v=return_v)
+        x = x + a
+        if self.spherical_residuals:
+            x = _unit_sphere_project(x)
+        h_mlp = _unit_sphere_project(x) if self.spherical_residuals else self.ln_2(x)
+        x = x + self.mlp_out(F.gelu(self.mlp_in(h_mlp)))
+        if self.spherical_residuals:
+            x = _unit_sphere_project(x)
+        return x, v_flat
+
+
+class PowerTransformer(nn.Module):
+    """2-layer Pre-LN causal GELU decoder (Power 2022 / Grokfast / ClipToGrok).
+
+    Global context:
+        With `d_model=128, num_layers=2, num_heads=4, d_mlp=512, vocab=99, num_classes=99,
+        seq_len=5 (prompt 4)`, parameter count is exact 422,784 matching `ironjr/grokfast`
+        and `NiftyliuS/cliptogrok` (noting position_embeddings allocates 5 positions).
+    """
+
+    def __init__(
+        self,
+        vocab_size: int,
+        num_classes: int,
+        seq_len: int,
+        cfg: ModelConfig,
+    ) -> None:
+        super().__init__()
+        self.cfg = cfg
+        self.vocab_size = vocab_size
+        self.num_classes = num_classes
+        self.seq_len = seq_len
+        self.token_embeddings = nn.Embedding(vocab_size, cfg.d_model)
+        # Allocate seq_len + 1 (5) positions matching upstream Decoder(seq_len=5) exact param count.
+        self.position_embeddings = nn.Embedding(seq_len + 1, cfg.d_model)
+        self.layers = nn.ModuleList(
+            [
+                PowerBlock(
+                    d_model=cfg.d_model,
+                    num_heads=cfg.num_heads,
+                    d_mlp=cfg.d_mlp,
+                    spherical_residuals=cfg.spherical_residuals,
+                )
+                for _ in range(cfg.num_layers)
+            ]
+        )
+        self.ln_f = nn.LayerNorm(cfg.d_model)
+        self.head = nn.Linear(cfg.d_model, num_classes, bias=False)
+        self.register_buffer("positions", torch.arange(seq_len, dtype=torch.long), persistent=False)
+
+    def hidden_matrix_modules(self) -> list[nn.Linear]:
+        """Return hidden 2D linear modules eligible for Muon / Go-MUON updates."""
+        mods: list[nn.Linear] = []
+        for layer in self.layers:
+            mods.extend([layer.attn.qkv_proj, layer.attn.out_proj, layer.mlp_in, layer.mlp_out])
+        return mods
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        return_aux: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, ForwardAux]:
+        h = self.token_embeddings(x) + self.position_embeddings(
+            self.positions[: x.shape[1]]
+        ).unsqueeze(0)
+        v0: Optional[torch.Tensor] = None
+        for idx, layer in enumerate(self.layers):
+            h, v = layer(h, return_v=(return_aux and idx == 0))
+            if idx == 0:
+                v0 = v
+        final_h = _unit_sphere_project(h[:, -1, :]) if self.cfg.spherical_residuals else self.ln_f(h[:, -1, :])
+        if self.cfg.normalized_readout:
+            h_norm = _unit_sphere_project(final_h)
+            w_norm = _unit_sphere_project(self.head.weight)
+            logits = self.cfg.readout_tau * F.linear(h_norm, w_norm)
+        else:
+            logits = self.head(final_h)
+        if return_aux:
+            assert v0 is not None
+            return logits, ForwardAux(final_hidden=final_h, value_vectors=v0)
+        return logits
+
+
+def build_model(
+    cfg: ModelConfig,
+    vocab_size: int,
+    num_classes: int,
+    seq_len: int,
+    device: torch.device,
+) -> nn.Module:
+    """Instantiate canonical Transformer and apply optional Track 2 init transforms.
+
+    Local explanation:
+        Constructs `NandaTransformer` or `PowerTransformer` on `device`. In Track 1A
+        (`init_embed_scale == 1.0` and `init_sphere_norm is None`), leaves PyTorch
+        initialization completely untouched so all optimizers start from identical W_0.
+    Global context:
+        Isolates `init_embed_scale` (Hampton et al. 2611.03156 Table 2) and
+        `init_sphere_norm` (Volchkov & Rivlin `cliptogrok` Algorithm 1) strictly to
+        Track 2 per Adversarial Review #1 C5.
+    """
+    if cfg.name == "nanda_1l":
+        model: nn.Module = NandaTransformer(vocab_size, num_classes, seq_len, cfg)
+    elif cfg.name == "power_2l":
+        model = PowerTransformer(vocab_size, num_classes, seq_len, cfg)
+    else:
+        raise ValueError(f"Unknown model name: {cfg.name}")
+
+    # Track 2 optional embedding init scaling (1/16 in Hampton et al. 2611.03156).
+    if cfg.init_embed_scale != 1.0:
+        with torch.no_grad():
+            for name, param in model.named_parameters():
+                if "embed" in name:
+                    param.mul_(cfg.init_embed_scale)
+
+    # Track 2 optional sphere projection initialization (cliptogrok Algorithm 1).
+    if cfg.init_sphere_norm is not None and cfg.init_sphere_norm > 0.0:
+        pattern_map = {
+            "all": ("*",),
+            "edge": ("token_embeddings", "token_embed", "head", "unembed"),
+            "edge_ln": ("token_embeddings", "token_embed", "ln_f", "head", "unembed"),
+        }
+        project_to_sphere(model, max_norm=cfg.init_sphere_norm, norm_patterns=pattern_map[cfg.init_sphere_pattern])
+
+    return model.to(device)

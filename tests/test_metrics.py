@@ -1,0 +1,86 @@
+"""Unit tests for stability-aware grokking metrics and orbit-safe Fourier diagnostics."""
+
+import math
+
+import torch
+import torch.nn as nn
+
+from fastgrok.config import TaskConfig
+from fastgrok.data import build_dataset
+from fastgrok.metrics import compute_fourier_diagnostics, compute_stability_metrics
+
+
+def test_stability_metrics_rejects_transient_spike_and_truncation_loophole():
+    # Step 100 briefly hits 0.995, collapses to 0.40 at step 200, then recovers permanently at step 400.
+    history = [
+        {"step": 0, "train_acc": 0.01, "test_acc": 0.01, "train_wall_s": 0.0},
+        {"step": 100, "train_acc": 1.00, "test_acc": 0.995, "train_wall_s": 0.1},
+        {"step": 200, "train_acc": 1.00, "test_acc": 0.400, "train_wall_s": 0.2},
+        {"step": 400, "train_acc": 1.00, "test_acc": 0.996, "train_wall_s": 0.4},
+        {"step": 600, "train_acc": 1.00, "test_acc": 0.998, "train_wall_s": 0.6},
+        {"step": 900, "train_acc": 1.00, "test_acc": 1.000, "train_wall_s": 0.9},
+    ]
+    res = compute_stability_metrics(history, search_budget=500, stability_horizon=500)
+    assert res["t_first_99"] == 100
+    assert res["t_sustained_99"] == 400  # NOT 100!
+    assert res["collapsed"] is True
+    assert res["collapse_count_after_99"] == 1
+    assert abs(res["post_cross_min_test_acc"] - 0.400) < 1e-6
+
+    # Truncation check: if stability_horizon=600, max_step=900 < 400+600 -> must return None!
+    res_trunc = compute_stability_metrics(history, search_budget=500, stability_horizon=600)
+    assert res_trunc["t_sustained_99"] is None
+    assert res_trunc["dnf_te"] is True
+    assert res_trunc["dnf_tr"] is False
+
+
+class _SyntheticLogitModel(nn.Module):
+    """Minimal dummy model returning precomputed (p, p, p) logits for DFT unit testing."""
+
+    def __init__(self, logits_table: torch.Tensor, p: int) -> None:
+        super().__init__()
+        self.logits_table = logits_table  # (p, p, p)
+        self.token_embed = nn.Embedding(p + 1, 8)
+        self.p = p
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.logits_table[x[:, 0], x[:, 1]]
+
+
+def test_orbit_safe_fourier_separates_fourier_circuit_from_lookup_memorizer():
+    p = 23
+    ds = build_dataset(TaskConfig(name="mod_add_nanda", modulus=p, train_fraction=0.5, split_seed=101), torch.device("cpu"))
+    a = torch.arange(p).view(p, 1, 1)
+    b = torch.arange(p).view(1, p, 1)
+    c = torch.arange(p).view(1, 1, p)
+
+    # 1. Pure 3-frequency Fourier addition circuit.
+    logits_fourier = sum(
+        torch.cos(2.0 * math.pi * k * (a + b - c) / p) for k in (2, 5, 9)
+    ).to(torch.float32) * 5.0
+    m_fourier = _SyntheticLogitModel(logits_fourier, p)
+    diag_f = compute_fourier_diagnostics(m_fourier, ds)
+    assert diag_f["family_power_share"] > 0.99
+    assert diag_f["k_95"] is not None and diag_f["k_95"] <= 3
+    assert diag_f["prefixes"]["k5"]["restricted_test_acc"] == 1.0
+
+    # 2. Zero-padded lookup memorizer at alpha=0.5 has exact theoretical (k,k) power share ~alpha
+    #    (M(a,b)*F*(a,b,c) = alpha*F* + noise) and uniform power across all (p-1)/2 modes (high N_eff),
+    #    while a realistic memorizer with random test-pair logits has tiny family_power_share (< 0.15).
+    torch.manual_seed(0)
+    logits_mem_zero = torch.zeros((p, p, p), dtype=torch.float32)
+    tr_a = ds.train_inputs[:, 0]
+    tr_b = ds.train_inputs[:, 1]
+    tr_y = ds.train_targets
+    logits_mem_zero[tr_a, tr_b, tr_y] = 10.0
+    diag_mz = compute_fourier_diagnostics(_SyntheticLogitModel(logits_mem_zero, p), ds)
+    assert 0.35 < diag_mz["family_power_share"] < 0.65  # matches theoretical alpha = 0.50!
+    assert diag_mz["family_n_eff"] > diag_f["family_n_eff"] * 2.0
+
+    logits_mem_rand = torch.randn((p, p, p), dtype=torch.float32) * 3.0
+    logits_mem_rand[tr_a, tr_b, :] = 0.0
+    logits_mem_rand[tr_a, tr_b, tr_y] = 10.0
+    diag_mr = compute_fourier_diagnostics(_SyntheticLogitModel(logits_mem_rand, p), ds)
+    assert diag_mr["family_power_share"] < 0.25
+    assert diag_mr["family_n_eff"] > diag_f["family_n_eff"] * 2.0
+    assert diag_mr["prefixes"]["k5"]["restricted_test_loss"] > diag_f["prefixes"]["k5"]["restricted_test_loss"] * 5.0

@@ -1,0 +1,454 @@
+"""Stability-aware grokking metrics, orbit-safe Fourier diagnostics, and collapse probes.
+
+Global context:
+    Implements all standardized evaluation metrics from `reports/standardized-methods-review.md`
+    and Adversarial Review #1:
+      - No-truncation sustained grokking (`T_sustained_99`, `T_sustained_95`) requiring
+        `t <= search_budget` and every eval in `[t, t + H_min]` above threshold.
+      - Explicit DNF separation (`dnf_tr` vs `dnf_te`), post-crossing min accuracy,
+        collapse count (`<95%` after crossing `99%`), and RMST over `search_budget`.
+      - Orbit-average-safe Fourier diagnostics (Janati et al., 2026, arXiv:2608.07436 §5/App. L;
+        Wang, 2026, arXiv:2607.20512 §4): task-aligned `(k, k)` addition-family non-constant
+        power share, adaptive `K_95`, multi-prefix restricted/excluded loss (`K in {5, 10, 20}`),
+        and explicitly disambiguated IPR concentration (`sum q_i^2`) vs. effective mode count
+        (`N_eff = 1 / sum q_i^2`).
+      - Weight & update geometry: RMS weight norm, max spectral norm, effective singular rank,
+        radial NLM cosine alignment `cos(G, W)`, and float32 stock-CE zero-sum error `|1^T g|`.
+      - Training-only float64 linear probe (Janati et al. §4.2) for collapsed checkpoints.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Optional
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from fastgrok.config import ModelConfig, OptimizerConfig
+from fastgrok.data import DatasetBundle
+from fastgrok.losses import float64_cross_entropy
+
+
+def compute_stability_metrics(
+    eval_history: list[dict[str, Any]],
+    search_budget: int,
+    stability_horizon: int,
+) -> dict[str, Any]:
+    """Compute first-crossing, no-truncation sustained grokking, collapse, and DNF metrics.
+
+    Local explanation:
+        Scans sorted `(step, train_acc, test_acc, train_wall_s)` records. A step `t <= search_budget`
+        is accepted as `T_sustained_99` (resp. 95) iff `test_acc >= 0.99` (resp. 0.95) at `t`,
+        the run actually evaluated at least up to `t + stability_horizon`, AND every evaluation
+        in `[t, t + stability_horizon]` stayed at or above the threshold.
+    Global context:
+        Prevents both transient-spike exploitation (Wang 2607.20512) and end-of-budget
+        truncation loopholes (Adversarial Review #1 C3).
+    """
+    if not eval_history:
+        return {
+            "t_train_99": None,
+            "t_first_95": None,
+            "t_first_99": None,
+            "t_sustained_95": None,
+            "t_sustained_99": None,
+            "w_sustained_95": None,
+            "w_sustained_99": None,
+            "w_first_99": None,
+            "delay_99": None,
+            "post_cross_min_test_acc": None,
+            "collapse_count_after_99": 0,
+            "collapsed": False,
+            "dnf_tr": True,
+            "dnf_te": True,
+            "rmst_99": float(search_budget),
+            "rmst_95": float(search_budget),
+            "final_train_acc": 0.0,
+            "final_test_acc": 0.0,
+        }
+
+    steps = [int(r["step"]) for r in eval_history]
+    tr_accs = [float(r["train_acc"]) for r in eval_history]
+    te_accs = [float(r["test_acc"]) for r in eval_history]
+    walls = [float(r["train_wall_s"]) for r in eval_history]
+    max_step = steps[-1]
+
+    t_train_99 = next((s for s, a in zip(steps, tr_accs) if a >= 0.99), None)
+    t_first_95 = next((s for s, a in zip(steps, te_accs) if a >= 0.95 and s <= search_budget), None)
+    t_first_99 = next((s for s, a in zip(steps, te_accs) if a >= 0.99 and s <= search_budget), None)
+    w_first_99 = next((w for s, a, w in zip(steps, te_accs, walls) if a >= 0.99 and s <= search_budget), None)
+
+    def _find_sustained(thresh: float) -> tuple[Optional[int], Optional[float]]:
+        for idx, (s, a, w) in enumerate(zip(steps, te_accs, walls)):
+            if s > search_budget:
+                break
+            if a < thresh:
+                continue
+            req_end = s + stability_horizon
+            if max_step < req_end:
+                # Run did not execute the full mandatory post-crossing horizon.
+                continue
+            ok = True
+            for j in range(idx, len(steps)):
+                if steps[j] > req_end:
+                    break
+                if te_accs[j] < thresh:
+                    ok = False
+                    break
+            if ok:
+                return s, w
+        return None, None
+
+    t_sust_95, w_sust_95 = _find_sustained(0.95)
+    t_sust_99, w_sust_99 = _find_sustained(0.99)
+
+    # Track post-crossing minimum test accuracy & <95% collapses after first 99% crossing.
+    post_min = None
+    collapse_count = 0
+    if t_first_99 is not None:
+        after = [a for s, a in zip(steps, te_accs) if s >= t_first_99]
+        if after:
+            post_min = float(min(after))
+            collapse_count = int(sum(1 for a in after if a < 0.95))
+
+    dnf_tr = t_train_99 is None
+    dnf_te = (not dnf_tr) and (t_sust_99 is None)
+    delay_99 = (t_sust_99 - t_train_99) if (t_sust_99 is not None and t_train_99 is not None) else None
+
+    return {
+        "t_train_99": t_train_99,
+        "t_first_95": t_first_95,
+        "t_first_99": t_first_99,
+        "t_sustained_95": t_sust_95,
+        "t_sustained_99": t_sust_99,
+        "w_sustained_95": w_sust_95,
+        "w_sustained_99": w_sust_99,
+        "w_first_99": w_first_99,
+        "delay_99": delay_99,
+        "post_cross_min_test_acc": post_min,
+        "collapse_count_after_99": collapse_count,
+        "collapsed": collapse_count > 0,
+        "dnf_tr": dnf_tr,
+        "dnf_te": dnf_te,
+        "rmst_99": float(t_sust_99 if t_sust_99 is not None else search_budget),
+        "rmst_95": float(t_sust_95 if t_sust_95 is not None else search_budget),
+        "final_train_acc": tr_accs[-1],
+        "final_test_acc": te_accs[-1],
+    }
+
+
+def _gini_coefficient(values: np.ndarray) -> float:
+    """Compute Hurley-Rickard Gini sparsity index in [0, 1] on non-negative array."""
+    v = np.sort(np.abs(values.astype(np.float64)).ravel())
+    n = v.size
+    total = float(v.sum())
+    if n == 0 or total <= 1e-30:
+        return 0.0
+    idx = np.arange(1, n + 1, dtype=np.float64)
+    return float((2.0 * np.sum(idx * v)) / (n * total) - (n + 1.0) / n)
+
+
+def _ipr_and_neff(power: np.ndarray) -> tuple[float, float]:
+    """Return disambiguated (IPR_conc = sum q_i^2, N_eff = 1 / sum q_i^2)."""
+    p = np.maximum(power.astype(np.float64).ravel(), 0.0)
+    total = float(p.sum())
+    if total <= 1e-30:
+        return 0.0, 0.0
+    q = p / total
+    ipr_conc = float(np.sum(q * q))
+    n_eff = float(1.0 / ipr_conc) if ipr_conc > 1e-30 else 0.0
+    return ipr_conc, n_eff
+
+
+@torch.no_grad()
+def compute_fourier_diagnostics(
+    model: nn.Module,
+    dataset: DatasetBundle,
+    prefix_ks: tuple[int, ...] = (5, 10, 20),
+) -> dict[str, Any]:
+    """Compute orbit-average-safe 2D DFT progress measures on modular addition/subtraction.
+
+    Local explanation:
+        Evaluates model logits on the full `p x p` grid, takes the 2D FFT over `(a, b)`,
+        measures task-aligned non-constant diagonal `(k, k)` (or `(k, -k)` for sub) power
+        share over total non-DC power, computes adaptive `K_95` (minimum descending-power
+        conjugate-pair prefix hitting >=95% held-out accuracy), evaluates Nanda restricted
+        and excluded losses at `K in {5, 10, 20}`, and computes embedding Fourier Gini,
+        IPR_conc, and N_eff.
+    Global context:
+        Explicitly fixes both the orbit-average memorizer trap (Janati et al., 2026,
+        arXiv:2608.07436 App. K-L) and the distributed-spectrum Muon pitfall (Review #1 C4).
+    """
+    if dataset.task_name not in ("mod_add_nanda", "mod_sub_nanda", "mod_add_power", "random_label_nanda"):
+        return {"applicable": False}
+
+    p = dataset.modulus
+    model_was_training = model.training
+    model.eval()
+
+    # Evaluate full p x p grid in chunks to keep VRAM bounded.
+    chunks = []
+    bs = 2048
+    for i in range(0, len(dataset.all_inputs), bs):
+        out = model(dataset.all_inputs[i : i + bs])
+        chunks.append(out[:, :p].to(torch.float64))
+    logits_full = torch.cat(chunks, dim=0)  # (p^2, p)
+    logits_grid = logits_full.view(p, p, p)  # (a, b, c)
+
+    # 2D DFT along (a, b) axes.
+    fft2 = torch.fft.fft2(logits_grid, dim=(0, 1))
+    power2d = (fft2.real.square() + fft2.imag.square()).sum(dim=-1)  # (p, p)
+    total_non_dc = float(power2d.sum().item() - power2d[0, 0].item())
+
+    # Task-aligned frequency family: (k, k) for addition, (k, p - k) for subtraction.
+    is_sub = dataset.task_name == "mod_sub_nanda"
+    half = (p - 1) // 2
+    pair_powers = np.zeros(half, dtype=np.float64)
+    family_power = 0.0
+    for k in range(1, half + 1):
+        b1 = (p - k) if is_sub else k
+        b2 = k if is_sub else (p - k)
+        p_pair = float(power2d[k, b1].item() + power2d[p - k, b2].item())
+        pair_powers[k - 1] = p_pair
+        family_power += p_pair
+
+    family_power_share = family_power / max(total_non_dc, 1e-30)
+    fam_ipr, fam_neff = _ipr_and_neff(pair_powers)
+    full_non_dc = power2d.detach().cpu().numpy().copy()
+    full_non_dc[0, 0] = 0.0
+    _, full_neff = _ipr_and_neff(full_non_dc)
+
+    # Rank conjugate pairs k in {1..half} by descending power in the task-aligned family.
+    order = np.argsort(-pair_powers)  # 0-indexed -> freq k = idx + 1
+    train_mask = dataset.train_mask
+    test_mask = ~train_mask
+    targets_all = dataset.all_targets
+
+    def _eval_prefix(k_count: int) -> tuple[float, float, float]:
+        """Return (restricted_test_acc, restricted_test_loss, excluded_train_loss)."""
+        keep = torch.zeros((p, p), dtype=torch.bool, device=fft2.device)
+        keep[0, 0] = True
+        excl = torch.ones((p, p), dtype=torch.bool, device=fft2.device)
+        for freq_idx in order[:k_count]:
+            fk = int(freq_idx) + 1
+            b1 = (p - fk) if is_sub else fk
+            b2 = fk if is_sub else (p - fk)
+            keep[fk, b1] = True
+            keep[p - fk, b2] = True
+            excl[fk, b1] = False
+            excl[p - fk, b2] = False
+        restr_logits = torch.fft.ifft2(fft2 * keep.unsqueeze(-1), dim=(0, 1)).real.reshape(p * p, p)
+        excl_logits = torch.fft.ifft2(fft2 * excl.unsqueeze(-1), dim=(0, 1)).real.reshape(p * p, p)
+        restr_test_acc = float((restr_logits[test_mask].argmax(dim=-1) == targets_all[test_mask]).float().mean().item())
+        restr_test_loss = float(float64_cross_entropy(restr_logits[test_mask], targets_all[test_mask]).item())
+        excl_train_loss = float(float64_cross_entropy(excl_logits[train_mask], targets_all[train_mask]).item())
+        return restr_test_acc, restr_test_loss, excl_train_loss
+
+    prefix_metrics: dict[str, dict[str, float]] = {}
+    for k_pref in prefix_ks:
+        k_use = min(k_pref, half)
+        r_acc, r_loss, e_loss = _eval_prefix(k_use)
+        prefix_metrics[f"k{k_use}"] = {
+            "restricted_test_acc": r_acc,
+            "restricted_test_loss": r_loss,
+            "excluded_train_loss": e_loss,
+        }
+
+    # Adaptive K_95: smallest descending-power prefix reaching >= 95% held-out accuracy.
+    k_95: Optional[int] = None
+    for k_cand in list(range(1, min(21, half + 1))) + [25, 30, 40, half]:
+        if k_cand > half:
+            continue
+        r_acc, _, _ = _eval_prefix(k_cand)
+        if r_acc >= 0.95:
+            k_95 = k_cand
+            break
+
+    # Embedding 1D DFT spectrum over the p numeric token rows.
+    emb_weight = (
+        model.token_embed.weight[:p] if hasattr(model, "token_embed") else model.token_embeddings.weight[:p]
+    ).detach().to(torch.float64)
+    emb_fft = torch.fft.rfft(emb_weight, dim=0)  # (half+1, d_model)
+    emb_freq_norms = torch.linalg.vector_norm(emb_fft[1:], dim=-1).cpu().numpy()  # exclude DC
+    emb_freq_power = emb_freq_norms ** 2
+    emb_ipr, emb_neff = _ipr_and_neff(emb_freq_power)
+    emb_gini = _gini_coefficient(emb_freq_norms)
+    top5_emb_energy = float(np.sort(emb_freq_power)[-min(5, len(emb_freq_power)):].sum() / max(emb_freq_power.sum(), 1e-30))
+
+    if model_was_training:
+        model.train()
+
+    return {
+        "applicable": True,
+        "family_power_share": float(family_power_share),
+        "family_ipr_conc": float(fam_ipr),
+        "family_n_eff": float(fam_neff),
+        "full_2d_n_eff": float(full_neff),
+        "k_95": k_95,
+        "prefixes": prefix_metrics,
+        "embed_gini": float(emb_gini),
+        "embed_ipr_conc": float(emb_ipr),
+        "embed_n_eff": float(emb_neff),
+        "embed_top5_energy": float(top5_emb_energy),
+        "embed_spectrum": [float(x) for x in emb_freq_norms.tolist()],
+    }
+
+
+@torch.no_grad()
+def compute_geometry_diagnostics(model: nn.Module) -> dict[str, float]:
+    """Compute weight RMS norm, max spectral norm, effective rank, and radial NLM cos(G,W)."""
+    sq_sum = 0.0
+    n_params = 0
+    max_spec = 0.0
+    eff_ranks: list[float] = []
+    dot_gw = 0.0
+    g_sq = 0.0
+    w_sq_for_grad = 0.0
+
+    for p in model.parameters():
+        w = p.detach().to(torch.float32)
+        w_sq = float(w.square().sum().item())
+        sq_sum += w_sq
+        n_params += p.numel()
+        if w.ndim == 2 and min(w.shape) >= 2:
+            s = torch.linalg.svdvals(w)
+            max_spec = max(max_spec, float(s[0].item()))
+            s_prob = s / s.sum().clamp(min=1e-12)
+            ent = -float((s_prob * s_prob.clamp(min=1e-12).log()).sum().item())
+            eff_ranks.append(math.exp(ent))
+        if p.grad is not None:
+            g = p.grad.detach().to(torch.float32)
+            dot_gw += float((g * w).sum().item())
+            g_sq += float(g.square().sum().item())
+            w_sq_for_grad += w_sq
+
+    rms_norm = math.sqrt(sq_sum / max(n_params, 1))
+    nlm_cos = dot_gw / (math.sqrt(max(g_sq, 1e-30)) * math.sqrt(max(w_sq_for_grad, 1e-30))) if g_sq > 0 else 0.0
+    return {
+        "rms_weight_norm": float(rms_norm),
+        "frobenius_norm": float(math.sqrt(sq_sum)),
+        "max_spectral_norm": float(max_spec),
+        "mean_effective_rank": float(np.mean(eff_ranks)) if eff_ranks else 0.0,
+        "nlm_grad_weight_cos": float(nlm_cos),
+    }
+
+
+def compute_ce_zero_sum_error(logits: torch.Tensor, targets: torch.Tensor) -> dict[str, float]:
+    """Audit float32 stock-CE zero-sum logit-gradient violation |1^T g| and Softmax Collapse.
+
+    Local explanation:
+        Computes autograd logit gradients for stock float32 `F.cross_entropy` vs. exact
+        float64 `F.cross_entropy` on detached logits to quantify Softmax Collapse onset
+        (Prieto et al. 2501.04697; Janati et al. 2608.07436 §4.4).
+    """
+    z32 = logits.detach().to(torch.float32).requires_grad_(True)
+    loss32 = F.cross_entropy(z32, targets)
+    g32 = torch.autograd.grad(loss32, z32)[0]
+    row_sum_err = float(g32.sum(dim=-1).abs().max().item()) * float(logits.shape[0])
+    # Relative L2 derivative error against exact float64 CE.
+    z64 = logits.detach().to(torch.float64).requires_grad_(True)
+    loss64 = F.cross_entropy(z64, targets)
+    g64 = torch.autograd.grad(loss64, z64)[0]
+    rel_err = float((g32.to(torch.float64) - g64).norm().item() / g64.norm().clamp(min=1e-30).item())
+    # Fraction of examples where float32 stock CE underflows to exact 0.0 while float64 > 0.
+    per32 = F.cross_entropy(logits.detach().to(torch.float32), targets, reduction="none")
+    per64 = F.cross_entropy(logits.detach().to(torch.float64), targets, reduction="none")
+    sc_frac = float(((per32 == 0.0) & (per64 > 0.0)).float().mean().item())
+    return {
+        "stock_ce_zero_sum_max_err": row_sum_err,
+        "stock_ce_rel_grad_err": rel_err,
+        "softmax_collapse_frac": sc_frac,
+    }
+
+
+def fit_float64_linear_probe(
+    model: nn.Module,
+    dataset: DatasetBundle,
+    max_iter: int = 80,
+    ridge: float = 1e-4,
+) -> dict[str, float]:
+    """Fit a training-only float64 linear decoder on frozen penultimate features.
+
+    Global context:
+        Implements Janati et al. (2026, arXiv:2608.07436 §4.2): distinguishes genuine
+        internal representation collapse from representation-readout interface collapse
+        by training a fresh bias-free linear readout strictly on training activations.
+    """
+    was_train = model.training
+    model.eval()
+    with torch.no_grad():
+        _, aux_tr = model(dataset.train_inputs, return_aux=True)
+        _, aux_te = model(dataset.test_inputs, return_aux=True)
+        h_tr = aux_tr.final_hidden.detach().to(torch.float64)
+        h_te = aux_te.final_hidden.detach().to(torch.float64)
+        y_tr = dataset.train_targets
+        y_te = dataset.test_targets
+
+    d = h_tr.shape[-1]
+    c = dataset.num_classes
+    # Normalize feature scale for clean float64 L-BFGS conditioning.
+    scale = h_tr.norm(dim=-1).mean().clamp(min=1e-12)
+    h_tr_n = h_tr / scale
+    h_te_n = h_te / scale
+
+    w_probe = torch.zeros((c, d), dtype=torch.float64, device=h_tr.device, requires_grad=True)
+    opt = torch.optim.LBFGS([w_probe], lr=1.0, max_iter=max_iter, line_search_fn="strong_wolfe")
+
+    def _closure() -> torch.Tensor:
+        opt.zero_grad()
+        logits = F.linear(h_tr_n, w_probe)
+        loss = F.cross_entropy(logits, y_tr) + 0.5 * ridge * w_probe.square().mean()
+        loss.backward()
+        return loss
+
+    opt.step(_closure)
+    with torch.no_grad():
+        tr_acc = float((F.linear(h_tr_n, w_probe).argmax(dim=-1) == y_tr).float().mean().item())
+        te_acc = float((F.linear(h_te_n, w_probe).argmax(dim=-1) == y_te).float().mean().item())
+    if was_train:
+        model.train()
+    return {"probe_train_acc": tr_acc, "probe_test_acc": te_acc}
+
+
+def estimate_step_flops(
+    model_cfg: ModelConfig,
+    seq_len: int,
+    num_classes: int,
+    batch_size: int,
+    opt_cfg: OptimizerConfig,
+) -> float:
+    """Estimate training-step FLOPs (forward + backward + optimizer polar/K-FAC overhead).
+
+    Local explanation:
+        Counts ~6 * N_params_active * tokens for dense matmuls (2*fwd + 4*bwd) plus
+        exact matmul cost of Polar Express / NS iterations (`6 * steps * m * n * min(m, n)`)
+        and amortized `1/K` Kronecker covariance + `eigh` cost for Go-MUON.
+    """
+    d = model_cfg.d_model
+    d_mlp = model_cfg.d_mlp
+    L = model_cfg.num_layers
+    # Per-layer forward matmuls: QKV (3*d^2), Out (d^2), Attn scores (2*T*d), MLP (2*d*d_mlp).
+    per_tok_layer = 2.0 * (4 * d * d + 2 * seq_len * d + 2 * d * d_mlp)
+    fwd_flops = batch_size * (L * seq_len * per_tok_layer + 2.0 * d * num_classes)
+    train_flops = 3.0 * fwd_flops  # fwd + 2x bwd
+
+    opt_flops = 0.0
+    layer_shapes = [(3 * d, d), (d, d), (d_mlp, d), (d, d_mlp)] * L
+    if opt_cfg.name in ("muon", "lean5", "normuon", "muon_hyperball", "angular_muown", "c_muon", "go_muon"):
+        for m, n in layer_shapes:
+            s_min, s_max = min(m, n), max(m, n)
+            if opt_cfg.polar_method == "svd":
+                opt_flops += 14.0 * s_min * s_min * s_max
+            else:
+                # Each quintic NS/PolarExpress step does ~3 matmuls of size (s_min, s_min, s_max).
+                opt_flops += 6.0 * opt_cfg.polar_steps * s_min * s_min * s_max
+    if opt_cfg.name == "go_muon":
+        k = max(opt_cfg.kfac_refresh_k, 1)
+        for m, n in layer_shapes:
+            # Amortized 1/K covariance + eigh + per-step P_B @ M @ P_A & map-back.
+            opt_flops += (2.0 * batch_size * seq_len * (m * m + n * n) + 10.0 * (m**3 + n**3)) / k
+            opt_flops += 4.0 * (m * m * n + m * n * n)
+    return float(train_flops + opt_flops)
