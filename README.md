@@ -1,6 +1,6 @@
 # Faster Grokking of Modular Addition in Toy Transformers
 
-> **Status: Stage 1 Pilot Complete (`S1-01`, `seed=101`) — Entering Stage 2 Fast Baselines & Controls.** Pre-registration ([`reports/preregistration.md`](reports/preregistration.md)) was pushed prior to any experimental runs, and both Independent Adversarial Reviews #1 and #2 passed before Stage 1 launched. All tables, metrics, and figures below are auto-generated directly from `results/` via [`scripts/regenerate_all.py`](scripts/regenerate_all.py) (zero hand-typed numbers).
+> **Status: Stages 1 & 2 Complete (`29` Official Runs on `seed=101`, Synced to Hugging Face) — Entering Stage 3 (Candidate B Screening Pool & Track 1B).** Pre-registration ([`reports/preregistration.md`](reports/preregistration.md)) was pushed prior to any experimental runs, and Independent Adversarial Reviews #1–#4 passed. All tables, metrics, and figures below are auto-generated directly from `results/` via [`scripts/regenerate_all.py`](scripts/regenerate_all.py) (zero hand-typed numbers).
 
 ---
 
@@ -90,6 +90,8 @@ replacing exact SVD with 5-step minimax polynomial **Polar Express** ([Amsel et 
 
 ## Results & Visualizations (Auto-Generated from `results/`)
 
+![Stage 2 Baselines & Controls Comparison](assets/stage2_baselines_comparison.png)
+
 ![Stage 1 Pilot Diagnostics](assets/stage1_pilot_diagnostics.png)
 
 ### Official Experimental Runs Table
@@ -98,22 +100,49 @@ replacing exact SVD with 5-step minimax polynomial **Polar Express** ([Amsel et 
 | Run ID | Stage | Track | Task | Method | Seed | T_tr99 | T_s95 | T_f99 | T_s99 | W_s95 / W_s99 | Collapses | Min Post-99 | Final Test | ms/step |
 | :--- | :---: | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `S1-01_candA_go_muon_pe5_rowclip_s101` | `stage1` | `1A` | mod_add_nanda (p=113, 30%) | Candidate A: Go-MUON (PolarExp-5, K=4) + RowClip (c=4.0) + log1p-CE | `101` | 40 | 610 | 1,460 | DNF | 30.97s / DNF | 0 | 98.60% | 99.47% | 48.48 |
+| `S2-01_ctrl_random_label_candA_s101` | `stage2` | `control` | random_label_nanda (p=113, 30%) | Control: Random-Label Anti-Leakage (Candidate A) | `101` | 40 | DNF | DNF | DNF | DNF / DNF | 0 | — | 1.09% | 49.59 |
+| `S2-02_adamw_lr1e-3_wd1.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | AdamW (lr=1e-3, wd=1.0) + log1p-CE | `101` | 280 | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.35% | 11.33 |
+| `S2-02_adamw_lr1e-3_wd3.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | AdamW (lr=1e-3, wd=3.0) + log1p-CE | `101` | 310 | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.35% | 11.07 |
+| `S2-02_adamw_lr3e-3_wd3.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | AdamW (lr=3e-3, wd=3.0) + log1p-CE | `101` | 180 | 3,100 | 3,100 | 3,100 | 34.53s / 34.53s | 0 | 99.66% | 100.00% | 12.33 |
+| `S2-02_adamw_lr3e-3_wd5.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | AdamW (lr=3e-3, wd=5.0) + log1p-CE | `101` | 570 | DNF | 1,840 | DNF | DNF / DNF | 92 | 69.57% | 99.97% | 12.93 |
+| `S2-02_adamw_rowclip_c4.0_lr3e-3_wd1.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | AdamW + RowClip (c=4.0, init=None) + log1p-CE | `101` | 120 | DNF | DNF | DNF | DNF / DNF | 0 | — | 100.00% | 11.72 |
+| `S2-02_adamw_rowclip_c4.0_lr3e-3_wd3.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | AdamW + RowClip (c=4.0, lr=3e-3, wd=3.0, init=None) + log1p-CE | `101` | 180 | 2,450 | 2,450 | 2,450 | 27.91s / 27.91s | 0 | 99.52% | 100.00% | 12.33 |
+| `S2-02_egd_rsvd36_lr1e-3_wd1.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | EGD-RSVD (r=36) + AdamW (lr=1e-3, wd=1.0) + log1p-CE | `101` | 210 | DNF | DNF | DNF | DNF / DNF | 0 | — | 1.32% | 57.41 |
+| `S2-02_go_muon_pe5_noclip_lr0.08_wd0.25_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Go-MUON (PolarExp-5, K=4, no-clip) + log1p-CE | `101` | 40 | 560 | 630 | DNF | 29.22s / DNF | 0 | 97.04% | 98.81% | 50.17 |
+| `S2-02_go_muon_svd_noclip_lr0.08_wd0.25_log1p_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Go-MUON (Exact SVD, K=4, no-clip) + log1p-CE | `101` | 40 | 480 | 540 | DNF | 41.71s / DNF | 0 | 98.34% | 99.42% | 83.84 |
+| `S2-02_go_muon_svd_noclip_lr0.08_wd0.25_stockce_s101` | `stage2` | `control` | mod_add_nanda (p=113, 30%) | Control: Go-MUON (Exact SVD, K=4, no-clip) + stock fp32 CE | `101` | 40 | 440 | 510 | 510 | 38.93s / 45.30s | 0 | 99.09% | 99.68% | 81.28 |
+| `S2-02_gradnorm_adamw_lr1e-3_wd1.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | GradNorm + AdamW (lr=1e-3, wd=1.0) + log1p-CE | `101` | 330 | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.44% | 11.66 |
+| `S2-02_gradnorm_adamw_lr3e-3_wd3.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | GradNorm + AdamW (lr=3e-3, wd=3.0) + log1p-CE | `101` | 200 | 6,100 | 6,200 | 6,200 | 76.15s / 77.40s | 0 | 99.62% | 100.00% | 13.33 |
+| `S2-02_grokfast_ema_lr1e-3_wd1.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Grokfast-EMA (a=0.98, l=2.0) + AdamW (wd=1.0) + log1p-CE | `101` | 1,470 | DNF | DNF | DNF | DNF / DNF | 0 | — | 1.12% | 11.43 |
+| `S2-02_grokfast_ema_lr3e-3_wd3.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Grokfast-EMA (a=0.98, l=2.0) + AdamW (lr=3e-3, wd=3.0) + log1p-CE | `101` | 620 | DNF | DNF | DNF | DNF / DNF | 0 | — | 2.96% | 11.94 |
+| `S2-02_lean5_lr0.04_wd0.2_alr4e-3_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Lean5 (unit scale, lr=0.04, wd=0.2) + log1p-CE | `101` | 70 | 2,800 | 3,000 | 3,000 | 70.05s / 74.88s | 0 | 99.38% | 100.00% | 24.78 |
+| `S2-02_lion_noclip_lr3e-4_wd1.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Lion (no-clip, lr=3e-4, wd=1.0) + log1p-CE | `101` | 820 | DNF | DNF | DNF | DNF / DNF | 0 | — | 96.03% | 12.10 |
+| `S2-02_lion_rowclip_c2.0_lr1e-3_wd0.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Lion + RowClip (c=2.0, init=None) + log1p-CE | `101` | 250 | DNF | 8,000 | DNF | DNF / DNF | 130 | 7.45% | 99.24% | 13.48 |
+| `S2-02_lion_rowclip_c4.0_lr1e-3_wd0.1_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Lion + RowClip (c=4.0, lr=1e-3, wd=0.1, init=None) + log1p-CE | `101` | 250 | DNF | DNF | DNF | DNF / DNF | 0 | — | 99.02% | 12.54 |
+| `S2-02_muon_ns5_lr0.02_wd0.1_alr1e-3_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Muon (NS-5, lr=0.02, wd=0.1, aux=1e-3) + log1p-CE | `101` | 90 | 6,300 | 6,600 | 6,600 | 155.98s / 163.30s | 0 | 99.07% | 100.00% | 24.87 |
+| `S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_fp64ce_s101` | `stage2` | `control` | mod_add_nanda (p=113, 30%) | Control: Muon (PolarExp-5) + exact fp64-CE | `101` | 50 | 1,870 | 2,050 | 2,050 | 49.28s / 53.87s | 0 | 99.46% | 100.00% | 25.90 |
+| `S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Muon (PolarExp-5, lr=0.04, wd=0.2, aux=4e-3) + log1p-CE | `101` | 50 | 2,100 | 2,200 | 2,200 | 56.88s / 59.59s | 0 | 99.02% | 100.00% | 26.26 |
+| `S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_stockce_s101` | `stage2` | `control` | mod_add_nanda (p=113, 30%) | Control: Muon (PolarExp-5) + stock fp32 CE | `101` | 50 | DNF | 1,880 | DNF | DNF / DNF | 172 | 12.52% | 100.00% | 23.46 |
+| `S2-02_orthograd_adamw_lr1e-2_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | OrthoGrad + AdamW (lr=1e-2, wd=0) + log1p-CE | `101` | 110 | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.91% | 14.50 |
+| `S2-02_orthograd_adamw_lr3e-3_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | OrthoGrad + AdamW (lr=3e-3, wd=0) + log1p-CE | `101` | 210 | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.23% | 13.92 |
+| `S2-02_orthograd_sgd_lr3e-2_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | OrthoGrad + SGD (lr=3e-2, wd=0) + log1p-CE | `101` | DNF | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.79% | 13.63 |
+| `S2-02_soap_lr3e-3_wd0.5_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | SOAP (lr=3e-3, wd=0.5) + log1p-CE | `101` | 60 | 5,550 | 5,700 | 5,700 | 356.92s / 365.96s | 0 | 99.43% | 100.00% | 61.51 |
+| `S2-03_stablemax_adamw_lr3e-3_wd0_s101` | `stage2` | `1B` | mod_add_nanda (p=113, 30%) | StableMax + AdamW (lr=3e-3, wd=0) | `101` | 440 | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.29% | 10.75 |
 <!-- AUTO:ALL_RUNS_TABLE:END -->
 
-### Concrete Held-Out Model Predictions vs. Ground Truth (`S1-01` Candidate A)
+### Concrete Side-by-Side Held-Out Predictions vs. Ground Truth (`Candidate A` vs. `Muon PE5` vs. `Random-Label Control`)
 
 <!-- AUTO:STAGE1_SAMPLES:START -->
-| Input Prompt | Model Prediction | Ground Truth | Top-1 Prob | Match |
+| Input Prompt | Ground Truth | Candidate A (`Go-MUON+Clip`) | Baseline (`Muon PE5 + log1p-CE`) | Control (`Random-Label`) |
 | :--- | :---: | :---: | :---: | :---: |
-| `41 + 81 (mod 113) = 9` | `9` | `9` | `1.0000` | OK |
-| `16 + 33 (mod 113) = 49` | `49` | `49` | `1.0000` | OK |
-| `94 + 13 (mod 113) = 107` | `107` | `107` | `1.0000` | OK |
-| `39 + 21 (mod 113) = 60` | `60` | `60` | `1.0000` | OK |
-| `45 + 18 (mod 113) = 63` | `63` | `63` | `1.0000` | OK |
-| `29 + 41 (mod 113) = 70` | `70` | `70` | `1.0000` | OK |
+| `41 + 81 (mod 113) = 9` | `9` | `9` (`1.000`, OK) | `9` (`1.000`, OK) | `67` (`0.845`, MISS) |
+| `16 + 33 (mod 113) = 49` | `49` | `49` (`1.000`, OK) | `49` (`1.000`, OK) | `95` (`0.563`, MISS) |
+| `94 + 13 (mod 113) = 107` | `107` | `107` (`1.000`, OK) | `107` (`1.000`, OK) | `1` (`0.808`, MISS) |
+| `39 + 21 (mod 113) = 60` | `60` | `60` (`1.000`, OK) | `60` (`1.000`, OK) | `62` (`0.414`, MISS) |
+| `45 + 18 (mod 113) = 63` | `63` | `63` (`1.000`, OK) | `63` (`1.000`, OK) | `91` (`0.902`, MISS) |
 <!-- AUTO:STAGE1_SAMPLES:END -->
 
-- **Hugging Face Model Collection Checkpoints:** [`BurnyCoder/fastgrok-s1-01-candA-go-muon-nanda1l-p113`](https://huggingface.co/BurnyCoder/fastgrok-s1-01-candA-go-muon-nanda1l-p113)
+- **Hugging Face Model Collection Checkpoints:** [`S1-01 Candidate A`](https://huggingface.co/BurnyCoder/fastgrok-s1-01-candA-go-muon-nanda1l-p113), [`S2 Muon PE5`](https://huggingface.co/BurnyCoder/fastgrok-s2-muon-pe5-nanda1l-p113), [`S2 SOAP`](https://huggingface.co/BurnyCoder/fastgrok-s2-soap-nanda1l-p113), [`S2 Go-MUON no-clip`](https://huggingface.co/BurnyCoder/fastgrok-s2-go-muon-noclip-nanda1l-p113), [`S2 Lion+RowClip`](https://huggingface.co/BurnyCoder/fastgrok-s2-lion-rowclip-nanda1l-p113)
 - **Full Visualizations (X/Twitter Summary, NeurIPS Poster, Animated Grokking Race, Live Dashboard Screenshot, GitHub Pages UI):** *Will be auto-generated once Stages 2–6 confirm all baselines, ablations, and 20-seed comparisons.*
 
 ---
@@ -121,8 +150,8 @@ replacing exact SVD with 5-step minimax polynomial **Polar Express** ([Amsel et 
 ## Run Matrix & Progress
 
 Full live run matrix and hardware telemetry are maintained in [`reports/runs.md`](reports/runs.md) and [`reports/progress.md`](reports/progress.md):
-- **Completed:** Stage 0 literature/SoTA/methods reviews ([`reports/literature-review.md`](reports/literature-review.md), [`reports/state-of-the-art-review.md`](reports/state-of-the-art-review.md), [`reports/standardized-methods-review.md`](reports/standardized-methods-review.md)), pre-registration ([`reports/preregistration.md`](reports/preregistration.md), Rev. 3 symmetric grid amendment), Independent Adversarial Reviews #1, #2, and #3 ([`reports/reviews/`](reports/reviews/)), core package `src/fastgrok/` with 28/28 passing pytest tests, and Stage 1 pilot (`S1-01`, uploaded to Hugging Face).
-- **Planned:** Stages 2–7 spanning Nanda 1L $p=113$ (30%), Power 2L $p=97$ (50% & 30%), $S_5$ & modular-division negative controls, causal ablations, Polar Express step–stability frontier, GPU wall-clock `CUDAGraph` ablations, and **20-seed paired confirmations** (`seeds 0..19`, strictly disjoint from screening seeds `{101..105}`) on a local NVIDIA RTX 5070 8 GB (PyTorch `2.11.0+cu128`, CUDA 13.4 driver, TF32 disabled, \$0 cloud cost).
+- **Completed:** Stage 0 literature/SoTA/methods reviews ([`reports/literature-review.md`](reports/literature-review.md), [`reports/state-of-the-art-review.md`](reports/state-of-the-art-review.md), [`reports/standardized-methods-review.md`](reports/standardized-methods-review.md)), pre-registration ([`reports/preregistration.md`](reports/preregistration.md), Rev. 3 symmetric grid amendment), Independent Adversarial Reviews #1–#4 ([`reports/reviews/`](reports/reviews/)), core package `src/fastgrok/` with 28/28 passing pytest tests, Stage 1 pilot (`S1-01`), and Stage 2 baselines & controls (`28` runs, 5 checkpoints uploaded to Hugging Face Collection).
+- **Planned:** Stages 3–7 spanning Candidate B selection & Track 1B, Power 2L $p=97$ (50% & 30%), $S_5$ & modular-division negative controls, causal ablations, Polar Express step–stability frontier, GPU wall-clock `CUDAGraph` ablations, and **20-seed paired confirmations** (`seeds 0..19`, strictly disjoint from screening seeds `{101..105}`) on a local NVIDIA RTX 5070 8 GB (PyTorch `2.11.0+cu128`, CUDA 13.4 driver, TF32 disabled, \$0 cloud cost).
 
 ---
 
@@ -170,5 +199,6 @@ uv run python scripts/regenerate_all.py
 - [x] Modular core package (`src/fastgrok/`), vendored upstream helpers, live dashboard, and 28-test TDD suite (`tests/`)
 - [x] Independent Adversarial Review #2 (code, math, systems & security audit — all 10 critical bugs resolved)
 - [x] Stage 1 Candidate A pilot (`S1-01`, HF upload, automated regeneration) + Independent Adversarial Review #3
-- [ ] Stages 2–6 GPU experiments + Hugging Face Collection uploads + per-stage reviews
+- [x] Stage 2 fast Track 1A/1B baselines & controls (`28` runs, 4 HF uploads) + Independent Adversarial Review #4
+- [ ] Stages 3–6 GPU experiments + Hugging Face Collection uploads + per-stage reviews
 - [ ] Automated regeneration (`scripts/regenerate_all.py`), diagrams, `reports/paper.pdf`, GitHub Pages UI, and Final Independent Audit

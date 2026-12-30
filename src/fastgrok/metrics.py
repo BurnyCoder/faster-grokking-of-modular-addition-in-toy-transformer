@@ -105,9 +105,11 @@ def compute_stability_metrics(
     t_sust_95, w_sust_95 = _find_sustained(0.95)
     t_sust_99, w_sust_99 = _find_sustained(0.99)
 
-    # Track both full-run and matched-horizon [t_first_99, t_first_99 + H_min] collapse stats (Review #2 M6).
+    # Track both full-run and matched-horizon [t_first_99, t_first_99 + H_min] collapse stats (Review #2 M6),
+    # plus discrete collapse episodes (contiguous <95% intervals separated by >=95% recovery, Review #4 M6).
     post_min = None
     collapse_count = 0
+    collapse_episodes = 0
     horizon_min = None
     horizon_collapse_count = 0
     if t_first_99 is not None:
@@ -116,6 +118,13 @@ def compute_stability_metrics(
         if after:
             post_min = float(min(after))
             collapse_count = int(sum(1 for a in after if a < 0.95))
+            in_ep = False
+            for a in after:
+                if a < 0.95 and not in_ep:
+                    collapse_episodes += 1
+                    in_ep = True
+                elif a >= 0.95:
+                    in_ep = False
         if in_horizon:
             horizon_min = float(min(in_horizon))
             horizon_collapse_count = int(sum(1 for a in in_horizon if a < 0.95))
@@ -136,6 +145,7 @@ def compute_stability_metrics(
         "delay_99": delay_99,
         "post_cross_min_test_acc": post_min,
         "collapse_count_after_99": collapse_count,
+        "collapse_episodes_after_99": collapse_episodes,
         "horizon_min_test_acc": horizon_min,
         "horizon_collapse_count": horizon_collapse_count,
         "collapsed": collapse_count > 0,
@@ -206,24 +216,34 @@ def compute_fourier_diagnostics(
     logits_full = torch.cat(chunks, dim=0)  # (p^2, p)
     logits_grid = logits_full.view(p, p, p)  # (a, b, c)
 
-    # 2D DFT along (a, b) axes.
+    # 2D DFT along (a, b) axes on raw logits AND softmax-invariant class-centered logits (Review #4 C3).
     fft2 = torch.fft.fft2(logits_grid, dim=(0, 1))
     power2d = (fft2.real.square() + fft2.imag.square()).sum(dim=-1)  # (p, p)
     total_non_dc = float(power2d.sum().item() - power2d[0, 0].item())
+
+    logits_mean = logits_grid.mean(dim=-1, keepdim=True)
+    logits_centered = logits_grid - logits_mean
+    fft2_c = torch.fft.fft2(logits_centered, dim=(0, 1))
+    power2d_c = (fft2_c.real.square() + fft2_c.imag.square()).sum(dim=-1)
+    total_non_dc_c = float(power2d_c.sum().item() - power2d_c[0, 0].item())
+    common_mode_power_share = float(max(total_non_dc - total_non_dc_c, 0.0) / max(total_non_dc, 1e-30))
 
     # Task-aligned frequency family: (k, k) for addition, (k, p - k) for subtraction.
     is_sub = dataset.task_name == "mod_sub_nanda"
     half = (p - 1) // 2
     pair_powers = np.zeros(half, dtype=np.float64)
     family_power = 0.0
+    centered_family_power = 0.0
     for k in range(1, half + 1):
         b1 = (p - k) if is_sub else k
         b2 = k if is_sub else (p - k)
         p_pair = float(power2d[k, b1].item() + power2d[p - k, b2].item())
         pair_powers[k - 1] = p_pair
         family_power += p_pair
+        centered_family_power += float(power2d_c[k, b1].item() + power2d_c[p - k, b2].item())
 
     family_power_share = family_power / max(total_non_dc, 1e-30)
+    centered_family_power_share = centered_family_power / max(total_non_dc_c, 1e-30)
     fam_ipr, fam_neff = _ipr_and_neff(pair_powers)
     full_non_dc = power2d.detach().cpu().numpy().copy()
     full_non_dc[0, 0] = 0.0
@@ -294,6 +314,8 @@ def compute_fourier_diagnostics(
     return {
         "applicable": True,
         "family_power_share": float(family_power_share),
+        "centered_family_power_share": float(centered_family_power_share),
+        "common_mode_power_share": float(common_mode_power_share),
         "family_ipr_conc": float(fam_ipr),
         "family_n_eff": float(fam_neff),
         "full_2d_n_eff": float(full_neff),

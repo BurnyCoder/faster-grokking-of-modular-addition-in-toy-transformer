@@ -1,4 +1,4 @@
-# Experimental Run Matrix (`reports/runs.md` — Rev. 2 Post-Adversarial-Review #1)
+# Experimental Run Matrix (`reports/runs.md` — Rev. 3 Post-Adversarial-Review #4)
 
 **Last Updated:** 2026-12-30  
 **Hardware:** Local NVIDIA GeForce RTX 5070 Laptop GPU (8,151 MiB VRAM, Blackwell `sm_120`, CUDA 13.4 driver / PyTorch `2.11.0+cu128` wheel; TF32 strictly disabled), AMD Ryzen 7 260, 31.3 GB System RAM.  
@@ -8,11 +8,11 @@
 
 ## Overall Status Summary
 
-- **Current Phase:** **Stage 1 (`S1-01`) Complete** & uploaded to Hugging Face Collection; completing Stage 1 Adversarial Review #3 and entering **Stage 2 (`S2-01..S2-03`)**
-- **Completed Runs:** 1 / 7 experimental stages (`S1-01` complete on `seed=101`)
+- **Current Phase:** **Stage 2 Complete (`28` runs on `seed=101`)** & key checkpoints uploaded to Hugging Face Collection; completing Stage 2 Adversarial Review #4 and entering **Stage 3 (Candidate B screening pool & Track 1B)**
+- **Completed Runs:** 2 / 7 experimental stages (`29` official runs complete across Stages 1–2 on `seed=101`)
 - **Seed Isolation Policy:** Stages 1–4 use strictly **screening seeds `{101, 102, 103}`** (pilot = `seed=101`); Stage 5 ablations use **`{101..105}`**; Stage 6 confirmation uses untouched **paired seeds `{0..19}` ($N=20$)**.
 - **No-Truncation Stability Horizon:** Every confirmatory run executes `search_budget + 10,000` steps ($H_{\min} = 10{,}000$; screening uses $H_{\min} = 5{,}000$). Evaluation cadence: every 10 steps ($t \le 2{,}000$), every 50 steps ($t > 2{,}000$), plus every-step train-acc drop trigger ($<99\%$).
-- **Estimated Total Time Remaining:** ~4–6 hours of RTX 5070 GPU compute across Stages 1–7 + ~1.5 hours for visuals, paper, GitHub Pages UI, and audits.
+- **Estimated Total Time Remaining:** ~4–5.5 hours of RTX 5070 GPU compute across Stages 3–7 + ~1.5 hours for visuals, paper, GitHub Pages UI, and audits.
 
 ---
 
@@ -21,9 +21,9 @@
 | Run ID | Stage | Track | Benchmark / Task | Model | Optimizer & Key Interventions | Loss | Batch / Split | Seeds | Budget (`search + H_min`) | Exact Difference vs. Prior / Baseline | Status | Est. Time | Est. VRAM / RAM |
 | :--- | :---: | :---: | :--- | :--- | :--- | :--- | :--- | :---: | :---: | :--- | :---: | :---: | :---: |
 | `S1-01` | 1 | 1A (`Post-Hoc` Rev. 3) | Mod-Add $p=113$ | Nanda 1L (bias-free, 226,048 params) | **Candidate A:** `Go-MUON (Polar Express 5, K=4, fp64 OAS, lr=0.08, wd=0.25)` + `RowClip (c=4.0, init_norm=None)` | `log1p`-CE | Full-batch, 30% | `101` (pilot) | `5,000 + 5,000` | Exploratory pilot (initial Rev. 2 `c=1.75` stalled `87.45%`): `T_tr99=40`, `T_s95=610` (`30.97s`), `T_f99=1,460`, `T_s99=DNF` (13/215 dips `0.01–0.40` pp, `min=98.60%`, `max=99.79%`), **0 collapses** | **Done** ([HF](https://huggingface.co/BurnyCoder/fastgrok-s1-01-candA-go-muon-nanda1l-p113)) | 8.1 min | 0.33 GB / 2.02 GB |
-| `S2-01` | 2 | Ctrl | Random-Label $p=113$ | Nanda 1L | Candidate A on shuffled targets | `log1p`-CE | Full-batch, 30% | `101` | `2,000` | Anti-leakage negative control (test acc must stay $\approx 0.9\%$) | Planned | <1 min | <0.6 GB / ~1.5 GB |
-| `S2-02` | 2 | 1A | Mod-Add $p=113$ | Nanda 1L | **Goldilocks Screening Grids** (`{101..103}`): `Go-MUON (Exact SVD)+log1p-CE`, `Go-MUON (Exact SVD)+stock-CE`, `Go-MUON (PolarExp)+log1p-CE (no clip)`, `Lion+RowClip (init=None)`, `Lion (no-clip)`, `AdamW+RowClip (init=None)`, `Muon (NS-5)+log1p-CE`, `Lean5`, `SOAP`, `OrthoGrad`, `Grokfast-EMA`, `EGD-RSVD`, `GradNorm`, `AdamW`, plus `fp64-CE` control | `log1p`-CE (and stock/fp64 ctrls) | Full-batch, 30% | `101,102,103` | `15,000 + 5,000` | Independent $(\eta, \lambda/c)$ Goldilocks screening per optimizer (zero strawmen) | Planned | ~35 min | <0.6 GB / ~1.6 GB |
-| `S2-03` | 2 | 1B | Mod-Add $p=113$ | Nanda 1L | `StableMax + AdamW` (`wd=0`) | `StableMax` | Full-batch, 30% | `101,102,103` | `15,000 + 5,000` | Softmax-Collapse-free loss baseline (`2501.04697`) | Planned | ~3 min | <0.5 GB / ~1.5 GB |
+| `S2-01` | 2 | Ctrl | Random-Label $p=113$ | Nanda 1L | Candidate A on shuffled targets | `log1p`-CE | Full-batch, 30% | `101` | `1,500 + 500` | **PASSED:** `train_acc=100%`, `test_acc=1.09%` (chance `0.88%`, zero leakage) | **Done** | 1.7 min | 0.33 GB / 2.0 GB |
+| `S2-02` | 2 | 1A | Mod-Add $p=113$ | Nanda 1L | **26 Symmetric Rev. 3 Baselines & Controls:** `AdamW`, `AdamW+RowClip`, `Lion`, `Lion+RowClip`, `OrthoGrad`, `Grokfast-EMA`, `GradNorm`, `Muon` (`NS-5`/`PE5`/`fp64`/`stock`), `Lean5`, `SOAP`, `EGD-RSVD`, `Go-MUON` (`PE5 noclip`/`SVD log1p`/`SVD stock`) | `log1p`-CE & stock/fp64 ctrls | Full-batch, 30% | `101` (remaining grids + 3-seed `{101..103}` in Stage 3) | `10,000 + 5,000` (`5k+5k` Go-MUON) | `Muon PE5`: `T_s99=2,200` (`0` col vs `172` eval steps / `12` ep. stock-CE, probe `99.37%`); `AdamW+RowClip`: `2,450` (`27.91s`); `Go-MUON SVD+stock`: `510` (uncentered `(k,k)` fell 10×); PE5 `1.67×` faster/step than SVD (`+16.7%` lag) | **Done** ([Muon](https://huggingface.co/BurnyCoder/fastgrok-s2-muon-pe5-nanda1l-p113), [SOAP](https://huggingface.co/BurnyCoder/fastgrok-s2-soap-nanda1l-p113), [Go-MUON](https://huggingface.co/BurnyCoder/fastgrok-s2-go-muon-noclip-nanda1l-p113), [Lion](https://huggingface.co/BurnyCoder/fastgrok-s2-lion-rowclip-nanda1l-p113)) | 128.4 min | 0.33 GB / 2.11 GB |
+| `S2-03` | 2 | 1B | Mod-Add $p=113$ | Nanda 1L | `StableMax + AdamW` (`lr=3e-3, wd=0`) | `StableMax` | Full-batch, 30% | `101` | `10,000 + 5,000` | Memorized (`440`), `DNF` (`0.29%` test acc) at 15,000 steps on 30% split | **Done** | 2.7 min | 0.33 GB / 2.0 GB |
 | `S3-01` | 3 | 1A | Mod-Add $p=113$ | Nanda 1L | **Candidate B Screening Pool** (`init_norm=None`): `{Muon, NorMuon, MuonHyperball, AngularMuown, Unscaled C-Muon}` (PolarExp 5) + `RowClip` + `log1p`-CE; also screen Candidate A `(lr, c)` | `log1p`-CE | Full-batch, 30% | `101,102,103` | `10,000 + 5,000` | Deterministically selects single locked Candidate B on screening seeds before confirmation | Planned | ~18 min | <0.6 GB / ~1.6 GB |
 | `S3-02` | 3 | 1B | Mod-Add $p=113$ | Nanda 1L | Locked Candidate A/B + `StableMax` / `Harmonic` / `R2G (derangement, {a,b,=})` | Alt Losses | Full-batch, 30% | `101,102,103` | `10,000 + 5,000` | Tests Track 1B loss/rep synergy on frozen architecture | Planned | ~8 min | <0.6 GB / ~1.6 GB |
 | `S4-01` | 4 | 1A | Mod-Add $p=97$ | Power 2L (Pre-LN, 422,784 params) | Goldilocks screening of Candidate A, B & primary baselines on **BS=512 (50% & 30%)** AND **Full-Batch (50%)** separately | `log1p`-CE | BS=512 & Full, 50% & 30% | `101,102,103` | `15,000 + 5,000` | Co-primary Power 2L benchmark (no step-vs-epoch confounding) | Planned | ~25 min | <0.7 GB / ~1.8 GB |

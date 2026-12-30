@@ -130,3 +130,39 @@ def test_review2_early_stop_target_off_cadence_relapse_and_horizon_collapse():
     assert st["horizon_collapse_count"] == 0
     assert st["horizon_min_test_acc"] >= 0.995
     assert st["collapse_count_after_99"] == 1
+    assert st["collapse_episodes_after_99"] == 1
+
+
+def test_review4_centered_fourier_invariance_and_episode_counting():
+    """Review #4 C3/M1: class-centered Fourier share must remain invariant to common-mode logit drift,
+    and collapse_episodes_after_99 must distinguish discrete episodes from total collapsed eval steps."""
+    # 1. Episode counting: two consecutive <95% steps form 1 episode, recovery >=95%, then 1 more drop = 2 episodes.
+    hist_ep = [
+        {"step": 0, "train_acc": 0.01, "test_acc": 0.01, "train_wall_s": 0.0},
+        {"step": 100, "train_acc": 1.00, "test_acc": 0.995, "train_wall_s": 0.1},
+        {"step": 150, "train_acc": 1.00, "test_acc": 0.400, "train_wall_s": 0.15},
+        {"step": 200, "train_acc": 1.00, "test_acc": 0.500, "train_wall_s": 0.20},
+        {"step": 250, "train_acc": 1.00, "test_acc": 0.980, "train_wall_s": 0.25},
+        {"step": 300, "train_acc": 1.00, "test_acc": 0.700, "train_wall_s": 0.30},
+        {"step": 350, "train_acc": 1.00, "test_acc": 0.995, "train_wall_s": 0.35},
+    ]
+    st_ep = compute_stability_metrics(hist_ep, search_budget=500, stability_horizon=500)
+    assert st_ep["collapse_count_after_99"] == 3
+    assert st_ep["collapse_episodes_after_99"] == 2
+
+    # 2. Class-centered invariance: add a huge input-dependent common-mode shift mu(a,b) broadcast across all classes c.
+    #    Softmax probabilities and argmax predictions are mathematically unchanged, uncentered family_power_share
+    #    drops sharply, while centered_family_power_share stays >0.99 and common_mode_power_share captures the drift!
+    p = 23
+    ds = build_dataset(TaskConfig(name="mod_add_nanda", modulus=p, train_fraction=0.5, split_seed=101), torch.device("cpu"))
+    a = torch.arange(p).view(p, 1, 1)
+    b = torch.arange(p).view(1, p, 1)
+    c = torch.arange(p).view(1, 1, p)
+    pure = sum(torch.cos(2.0 * math.pi * k * (a + b - c) / p) for k in (2, 5, 9)).to(torch.float32) * 5.0
+    torch.manual_seed(7)
+    common_drift = torch.randn((p, p, 1), dtype=torch.float32) * 25.0
+    drifted = pure + common_drift
+    diag = compute_fourier_diagnostics(_SyntheticLogitModel(drifted, p), ds)
+    assert diag["family_power_share"] < 0.25
+    assert diag["centered_family_power_share"] > 0.99
+    assert diag["common_mode_power_share"] > 0.75
