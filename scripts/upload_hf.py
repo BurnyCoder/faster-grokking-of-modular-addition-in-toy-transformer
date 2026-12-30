@@ -26,6 +26,16 @@ def build_model_card(summary: dict[str, Any], repo_id: str) -> str:
         f"| `{s['prompt']}` | `{s['prediction']}` | `{s['ground_truth']}` | `{s['top3'][0]['prob']:.4f}` | {'OK' if s['correct'] else 'MISS'} |"
         for s in samples
     )
+    w95_str = f"{stab['w_sustained_95']:.2f} s" if stab["w_sustained_95"] is not None else "DNF"
+    w99_str = f"{stab['w_sustained_99']:.2f} s" if stab["w_sustained_99"] is not None else "DNF"
+    t95_str = f"{stab['t_sustained_95']:,}" if stab["t_sustained_95"] is not None else "DNF"
+    t99_str = f"{stab['t_sustained_99']:,}" if stab["t_sustained_99"] is not None else "DNF"
+    min_post_str = (
+        f"{100.0 * stab['post_cross_min_test_acc']:.2f}%"
+        if stab["post_cross_min_test_acc"] is not None
+        else "N/A"
+    )
+    notes_line = f"- **Notes / Provenance:** {cfg.get('notes', '')}\n" if cfg.get("notes") else ""
     return f"""---
 license: mit
 tags:
@@ -44,16 +54,16 @@ Trained checkpoint from **Faster Grokking of Modular Addition in Toy Transformer
 
 - **Run ID:** `{summary['run_id']}` (Stage `{summary['stage']}`, Track `{summary['track']}`)
 - **Method:** `{summary['method_label']}`
-- **Task:** `{cfg['task']['name']}` (`modulus={cfg['task']['modulus']}`, `train_fraction={cfg['task']['train_fraction']}`, `batch_size={cfg['task']['batch_size']}`)
+{notes_line}- **Task:** `{cfg['task']['name']}` (`modulus={cfg['task']['modulus']}`, `train_fraction={cfg['task']['train_fraction']}`, `batch_size={cfg['task']['batch_size']}`)
 - **Architecture:** `{cfg['model']['name']}` (`layers={cfg['model']['num_layers']}`, `d_model={cfg['model']['d_model']}`, `heads={cfg['model']['num_heads']}`, `params={summary['num_parameters']:,}`)
 - **Loss:** `{cfg['loss']['name']}`
 - **Seed:** `{cfg['train']['seed']}`
 - **T_train99:** `{stab['t_train_99']}`
 - **T_first95 / T_first99:** `{stab['t_first_95']}` / `{stab['t_first_99']}`
-- **T_sustained95 / T_sustained99:** `{stab['t_sustained_95']}` / `{stab['t_sustained_99']}`
-- **Wall-Clock to Sustained 99%:** `{stab['w_sustained_99']}` s (`{summary['ms_per_step']:.3f}` ms/step)
-- **Post-Crossing Collapses (<95%):** `{stab['collapse_count_after_99']}` (min test acc `{stab['post_cross_min_test_acc']}`)
-- **Final Train / Test Accuracy:** `{stab['final_train_acc']:.4f}` / `{stab['final_test_acc']:.4f}`
+- **T_sustained95 / T_sustained99:** `{t95_str}` / `{t99_str}`
+- **Wall-Clock to Sustained 95% / 99%:** `{w95_str}` / `{w99_str}` (`{summary['ms_per_step']:.3f}` ms/step)
+- **Post-Crossing Collapses (<95%):** `{stab['collapse_count_after_99']}` (min post-crossing test acc `{min_post_str}`)
+- **Final Train / Test Accuracy:** `{100.0 * stab['final_train_acc']:.2f}%` / `{100.0 * stab['final_test_acc']:.2f}%`
 
 ## Example Held-Out Model Outputs vs. Ground Truth
 

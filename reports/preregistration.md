@@ -80,3 +80,14 @@ while eliminating post-grokking collapse and generalizing to **non-commutative**
   - `Grokfast-EMA` (+ AdamW): $\alpha \in \{0.95, 0.98\}$, $\lambda_{\text{gf}} \in \{2.0, 5.0\}$, $\lambda_{\text{wd}} \in \{0.005, 0.1, 1.0\}$.
   - `SOAP` / `EGD-RSVD (r=36)` / `GradNorm`: $\eta \in \{3\times 10^{-4}, 10^{-3}, 3\times 10^{-3}\} \times \lambda \in \{0.0, 0.1, 1.0\}$.
 - **Pre-/Post-Hoc Discipline:** Any exploratory test outside this grid is tagged `Post-Hoc` and confirmed on fresh held-out seeds `{200..219}` before claiming confirmatory status.
+
+---
+
+## 6. Pre-Confirmation Grid Amendment (Rev. 3 — Post-Stage-1 Pilot, Pre-Stage-2)
+
+**Timestamp:** 2026-12-30 (Committed **before Stage 2 begins**, while confirmation seeds `{0..19}` remain 100% untouched.)  
+**Trigger (Adversarial Review #3 C1):** During Stage 1 (`seed=101` only) on unnormalized Nanda 1L $p=113$ (30%), the narrow Rev. 2 `RowClip` grid ($c \le 2.5$), low spectral weight decay ($\lambda \le 0.1$), and low auxiliary LR ($\eta_{\text{aux}} \le 10^{-3}$) stalled at `87.45%` (`170328.log`) because bias-free no-LN Nanda 1L requires row norms `~3.0–3.5`, higher spectral WD ($\lambda \in [0.15, 0.30]$), and faster interface updates ($\eta_{\text{aux}} \in \{10^{-3}, 3\times 10^{-3}, 4\times 10^{-3}\}$).  
+**Symmetric Expansion Applied Equally to ALL Track 1A Baselines & Candidates on `{101, 102, 103}`:**
+- `RowClip` radius expanded symmetrically to $c \in \{1.25, 1.75, 2.0, 2.5, 4.0\}$ (plus `None`) for `Go-MUON`, `Muon`/`NorMuon`/`AngularMuown`/`C-Muon`, `Lion+RowClip`, and `AdamW+RowClip`.
+- Spectral matrix WD expanded symmetrically to $\lambda_{\text{mat}} \in \{0.0, 0.05, 0.1, 0.2, 0.25, 0.5\}$ and auxiliary interface AdamW expanded symmetrically to $\eta_{\text{aux}} \in \{3\times 10^{-4}, 10^{-3}, 3\times 10^{-3}, 4\times 10^{-3}\}$ and $\lambda_{\text{aux}} \in \{0.1, 0.5, 0.8, 1.0, 2.0\}$.
+- **Confirmation Integrity:** All Stage 1–3 runs using Rev. 3 expanded settings are explicitly tagged `Exploratory / Rev. 3 Grid`, frozen in Git before touching confirmation seeds `{0..19}`, and—per §5's strict Pre-/Post-Hoc rule—any winning configuration selected outside the original Rev. 2 grid will also be verified on fresh held-out confirmation seeds (`{0..19}`, strictly untouched by any Stage 1–5 run; plus `{200..219}` if post-hoc refinement occurs after Stage 6).

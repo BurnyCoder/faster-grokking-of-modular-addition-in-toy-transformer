@@ -487,13 +487,21 @@ def run_training_loop(
                     drop_latch |= (logits.detach().argmax(dim=-1) == by).float().mean() < cfg.train.train_drop_trigger_acc
 
         do_cadence = _should_eval(step, cfg, early_stop_target)
-        if do_cadence or is_mech_step:
+        # Review #3 M5: after crossing >=99% on full-batch gpu_resident runs, check drop_latch
+        # immediately on each step so short (<50 step) post-grok collapses are never missed
+        # and the float64 linear probe fires right at the collapse trough!
+        immediate_drop = False
+        if not do_cadence and not is_mech_step and first_99_seen and is_full_batch and effective_mode == "gpu_resident":
+            if bool(drop_latch.item()):
+                immediate_drop = True
+
+        if do_cadence or is_mech_step or immediate_drop:
             # Close pure training-step timing chunk ONCE at eval boundary (Review #2 M1).
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             train_wall_s += time.perf_counter() - chunk_t0
 
-            drop_happened = bool(drop_latch.item())
+            drop_happened = immediate_drop or bool(drop_latch.item())
             drop_latch.zero_()
 
             if do_cadence or drop_happened:
@@ -587,6 +595,9 @@ def run_training_loop(
         _evaluate(actual_steps_executed, train_wall_s, trigger_reason="final")
 
     final_geom = compute_geometry_diagnostics(model)
+    # Review #3 Minor #5: reuse pre-step unmutated nlm_grad_weight_cos from final mech_history entry if aligned.
+    if mech_history and int(mech_history[-1].get("step", -1)) == actual_steps_executed:
+        final_geom["nlm_grad_weight_cos"] = float(mech_history[-1]["nlm_grad_weight_cos"])
     final_fourier = compute_fourier_diagnostics(model, dataset)
     final_samples = sample_predictions(model, dataset, num_samples=12)
     stability = compute_stability_metrics(eval_history, cfg.train.search_budget, cfg.train.stability_horizon)
