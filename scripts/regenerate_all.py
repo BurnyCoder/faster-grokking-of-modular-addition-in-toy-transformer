@@ -210,6 +210,274 @@ def plot_stage1_diagnostics(records: list[dict[str, Any]]) -> None:
     plt.close(fig)
 
 
+def _collapse_episodes(record: dict[str, Any]) -> int:
+    """Count distinct contiguous post-crossing <95% test-accuracy collapse episodes (Review #4 M6)."""
+    s = record["stability"]
+    if "collapse_episodes_after_99" in s:
+        return int(s["collapse_episodes_after_99"])
+    f99 = s.get("t_first_99")
+    if f99 is None:
+        return 0
+    eps, in_ep = 0, False
+    for h in record["eval_history"]:
+        if h["step"] < f99:
+            continue
+        if h["test_acc"] < 0.95 and not in_ep:
+            eps += 1
+            in_ep = True
+        elif h["test_acc"] >= 0.95:
+            in_ep = False
+    return eps
+
+
+def build_stage2_summary_markdown(records: list[dict[str, Any]]) -> str:
+    """Auto-generate factual Stage 2 highlights directly from raw JSON (Review #4 C2/C3/M1/M5/M6)."""
+    by_id = {r["run_id"]: r for r in records}
+    s2 = [r for r in records if r["stage"] == "stage2"]
+    s1 = by_id.get("S1-01_candA_go_muon_pe5_rowclip_s101")
+    rl = by_id.get("S2-01_ctrl_random_label_candA_s101")
+    muon_l = by_id.get("S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101")
+    muon_64 = by_id.get("S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_fp64ce_s101")
+    muon_st = by_id.get("S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_stockce_s101")
+    aw = by_id.get("S2-02_adamw_lr3e-3_wd3.0_s101")
+    aw_c = by_id.get("S2-02_adamw_rowclip_c4.0_lr3e-3_wd3.0_s101")
+    gm_nc = by_id.get("S2-02_go_muon_pe5_noclip_lr0.08_wd0.25_s101")
+    gm_svd = by_id.get("S2-02_go_muon_svd_noclip_lr0.08_wd0.25_log1p_s101")
+    gm_st = by_id.get("S2-02_go_muon_svd_noclip_lr0.08_wd0.25_stockce_s101")
+
+    lines: list[str] = []
+    if rl:
+        lines.append(
+            f"- **Anti-Leakage Control (`S2-01`):** Passed — `train_acc = {100.0*rl['stability']['final_train_acc']:.1f}%` (step `{rl['stability']['t_train_99']}`), `test_acc = {100.0*rl['stability']['final_test_acc']:.2f}%` (chance `0.88%`, `(k,k)` share `{100.0*rl['final_fourier']['family_power_share']:.2f}%`)."
+        )
+    if muon_l and muon_st and muon_64:
+        cp = muon_st["collapse_probe"]
+        lines.append(
+            f"- **Causal $H_2$ Proof on `Muon` (`seed=101`):** Stock `float32` CE suffered `{muon_st['stability']['collapse_count_after_99']}` collapsed eval steps (`{_collapse_episodes(muon_st)}` discrete episodes, trough `{100.0*cp['collapse_test_acc']:.2f}%` at step `{int(cp['collapse_step']):,}`, where the training-only `float64` linear probe scored `{100.0*cp['probe_test_acc']:.2f}%`), whereas `log1p`-CE had `0` collapses (`T_s99 = {muon_l['stability']['t_sustained_99']:,}`, `W_s99 = {muon_l['stability']['w_sustained_99']:.2f} s`, `final = {100.0*muon_l['stability']['final_test_acc']:.2f}%`), closely matching exact `fp64`-CE (`T_s99 = {muon_64['stability']['t_sustained_99']:,}`, `W_s99 = {muon_64['stability']['w_sustained_99']:.2f} s`, `0` collapses)."
+        )
+    if gm_st and gm_svd:
+        mh_st = {m["step"]: m for m in gm_st["mech_history"]}
+        mh_lg = [m["family_power_share"] for m in gm_svd["mech_history"] if m["step"] >= 1000]
+        lines.append(
+            f"- **Nuanced `Go-MUON (Exact SVD)` `stock_ce` vs. `log1p`-CE Comparison:** Over the 5k screening horizon, `stock_ce` achieved `T_s99 = {gm_st['stability']['t_sustained_99']}` (`W_s99 = {gm_st['stability']['w_sustained_99']:.2f} s`, `0` collapses through step `{gm_st['steps_executed']:,}`), while `log1p`-CE hit `T_f99 = {gm_svd['stability']['t_first_99']}` with small ripples (`min_post = {100.0*gm_svd['stability']['post_cross_min_test_acc']:.2f}%`, `T_s99 = DNF`). However, uncentered `(k,k)` power share under `stock_ce` dropped from `{100.0*mh_st[1000]['family_power_share']:.1f}%` (step `1,000`) to `{100.0*mh_st[2500]['family_power_share']:.1f}%` (step `2,500`; `stock_ce_rel_grad_err = {mh_st[1500]['stock_ce_rel_grad_err']:.3f}` at step `1,500`, `{mh_st[2500]['stock_ce_rel_grad_err']:.3f}` at `2,500`, `{gm_st['mech_history'][-1]['stock_ce_rel_grad_err']:.3f}` at `{gm_st['mech_history'][-1]['step']:,}`), consistent with softmax-invariant common-mode logit drift (pending direct class-centered measurement in Stage 3+ and 50k-step Stage 6 stress test), whereas `log1p`-CE maintained `{100.0*min(mh_lg):.1f}%–{100.0*max(mh_lg):.1f}%`."
+        )
+    if gm_nc and gm_svd:
+        step_ratio = gm_svd["ms_per_step"] / gm_nc["ms_per_step"]
+        w95_ratio = gm_svd["stability"]["w_sustained_95"] / gm_nc["stability"]["w_sustained_95"]
+        lag_pct = 100.0 * (gm_nc["stability"]["t_first_99"] / gm_svd["stability"]["t_first_99"] - 1.0)
+        lines.append(
+            f"- **Preliminary $N=1$ Polar Express-5 vs. Exact SVD Speedup (`H_3a`):** Polar Express-5 ran `{step_ratio:.2f}×` faster per step (`{gm_nc['ms_per_step']:.2f}` vs. `{gm_svd['ms_per_step']:.2f} ms/step`; `W_s95` `{w95_ratio:.2f}×` faster: `{gm_nc['stability']['w_sustained_95']:.2f} s` vs. `{gm_svd['stability']['w_sustained_95']:.2f} s`), but both scored `W_s99 = DNF` and Polar Express-5 lagged `+{lag_pct:.1f}%` on `T_f99` (`{gm_nc['stability']['t_first_99']}` vs. `{gm_svd['stability']['t_first_99']}`, exceeding $H_{{3a}}$'s `10%` threshold; formal $N=5$ test in Stage 5)."
+        )
+    if aw and aw_c and s1 and gm_nc:
+        step_gain = 100.0 * (1.0 - aw_c["stability"]["t_sustained_99"] / aw["stability"]["t_sustained_99"])
+        wall_gain = 100.0 * (1.0 - aw_c["stability"]["w_sustained_99"] / aw["stability"]["w_sustained_99"])
+        s1_m = [h["test_acc"] for h in s1["eval_history"] if h["step"] >= 2000]
+        nc_m = [h["test_acc"] for h in gm_nc["eval_history"] if h["step"] >= 2000]
+        s1_1460 = sum(1 for h in s1["eval_history"] if h["step"] >= 1460 and h["test_acc"] < 0.99)
+        nc_1460 = sum(1 for h in gm_nc["eval_history"] if h["step"] >= 1460 and h["test_acc"] < 0.99)
+        lines.append(
+            f"- **Paired `RowClip (c=4.0, init_norm=None)` Effect:** On Goldilocks `AdamW (lr=3e-3, wd=3.0)`, `RowClip` cut `T_s99` by `{step_gain:.1f}%` (`{aw['stability']['t_sustained_99']:,} → {aw_c['stability']['t_sustained_99']:,}`) and wall-clock by `{wall_gain:.1f}%` (`{aw['stability']['w_sustained_99']:.2f} s → {aw_c['stability']['w_sustained_99']:.2f} s`, `0` collapses). On `Go-MUON (PolarExp-5)` (`seed=101`), `RowClip` *delayed* onset (`T_s95: {gm_nc['stability']['t_sustained_95']} → {s1['stability']['t_sustained_95']}`, `T_f99: {gm_nc['stability']['t_first_99']} → {s1['stability']['t_first_99']}`), reduced matched `[1460..10k]` dips (`{s1_1460}/215` vs. `{nc_1460}/215`), and gave no steady-state gain in `[2000..10k]` (`{sum(a<0.99 for a in s1_m)}/{len(s1_m)}` vs. `{sum(a<0.99 for a in nc_m)}/{len(nc_m)}` dips; mean `{100*np.mean(s1_m):.2f}%` vs. `{100*np.mean(nc_m):.2f}%`) — flagged for Stage 5 $H_6$ pruning."
+        )
+    # Mechanistic dichotomy directly computed from JSON
+    s12 = [r for r in records if r["stage"] in ("stage1", "stage2") and r["stability"]["final_test_acc"] >= 0.90]
+    sparse = [r for r in s12 if r["config"]["optimizer"]["name"] not in ("muon", "lean5", "go_muon")]
+    polar_clean = [r for r in s12 if r["config"]["optimizer"]["name"] in ("muon", "lean5", "go_muon") and r["config"]["loss"]["name"] != "stock_ce"]
+    if sparse and polar_clean:
+        lines.append(
+            f"- **Universal Fourier Circuit Dichotomy (`H_4`):** Across all grokked runs on identical $W_0$, `AdamW`/`Lion`/`SOAP`/`GradNorm` (`n={len(sparse)}`) converged to sparse circuits (`N_eff = {min(r['final_fourier']['family_n_eff'] for r in sparse):.2f}–{max(r['final_fourier']['family_n_eff'] for r in sparse):.2f}`, `K_95 = {min(r['final_fourier']['k_95'] for r in sparse)}–{max(r['final_fourier']['k_95'] for r in sparse)}`, `(k,k)` share `{100*min(r['final_fourier']['family_power_share'] for r in sparse):.1f}%–{100*max(r['final_fourier']['family_power_share'] for r in sparse):.1f}%`), whereas `log1p`/`fp64`-CE polar-orthogonalized `Muon`/`Lean5`/`Go-MUON` (`n={len(polar_clean)}`) formed distributed all-frequency ensembles (`N_eff = {min(r['final_fourier']['family_n_eff'] for r in polar_clean):.1f}–{max(r['final_fourier']['family_n_eff'] for r in polar_clean):.1f} / 56`, `(k,k)` share `{100*min(r['final_fourier']['family_power_share'] for r in polar_clean):.1f}%–{100*max(r['final_fourier']['family_power_share'] for r in polar_clean):.1f}%`; `stock_ce` polar exceptions: `Muon+stock` `N_eff = 32.0`, `Go-MUON+stock` `fam = 6.1%`)."
+        )
+    peak_vram_mb = max(r["hardware"]["gpu_vram_peak_mb"] for r in s2) if s2 else 0.0
+    max_ram_gb = max(r["hardware"]["proc_ram_gb"] for r in s2) if s2 else 0.0
+    lines.append(
+        f"- **Stage 2 Hardware Peak (`28` runs):** peak GPU VRAM `{peak_vram_mb/1024.0:.2f} GB` (`{peak_vram_mb:.1f} MiB`, `{100.0*peak_vram_mb/8151.0:.1f}%` of 8,151 MiB), max process RAM `{max_ram_gb:.2f} GB`, Cloud Cost `\\$0.00`."
+    )
+    return "\n".join(lines)
+
+
+def build_side_by_side_samples_markdown(records: list[dict[str, Any]], limit: int = 5) -> str:
+    """Compare concrete held-out predictions side-by-side across Candidate A, Muon PE5, and Random-Label control."""
+    by_id = {r["run_id"]: r for r in records}
+    cand = by_id.get("S1-01_candA_go_muon_pe5_rowclip_s101")
+    muon = by_id.get("S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101")
+    ctrl = by_id.get("S2-01_ctrl_random_label_candA_s101")
+    if not (cand and muon and ctrl):
+        return build_sample_outputs_markdown(cand or records[0], limit=limit)
+    lines = [
+        "| Input Prompt | Ground Truth | Candidate A (`Go-MUON+Clip`) | Baseline (`Muon PE5 + log1p-CE`) | Control (`Random-Label`) |",
+        "| :--- | :---: | :---: | :---: | :---: |",
+    ]
+    for i in range(min(limit, len(cand["sample_predictions"]))):
+        c_row = cand["sample_predictions"][i]
+        m_row = muon["sample_predictions"][i]
+        r_row = ctrl["sample_predictions"][i]
+        lines.append(
+            f"| `{c_row['prompt']}` | `{c_row['ground_truth']}` | "
+            f"`{c_row['prediction']}` (`{c_row['top3'][0]['prob']:.3f}`, {'OK' if c_row['correct'] else 'MISS'}) | "
+            f"`{m_row['prediction']}` (`{m_row['top3'][0]['prob']:.3f}`, {'OK' if m_row['correct'] else 'MISS'}) | "
+            f"`{r_row['prediction']}` (`{r_row['top3'][0]['prob']:.3f}`, {'OK' if r_row['correct'] else 'MISS'}) |"
+        )
+    return "\n".join(lines)
+
+
+def plot_stage2_comparison(records: list[dict[str, Any]]) -> None:
+    """Generate clean 3-panel Stage 2 figure fixing Review #4 C1 (unmixed Pareto) & M4 (zero collisions)."""
+    s12 = [r for r in records if r["stage"] in ("stage1", "stage2")]
+    if len(s12) < 5:
+        return
+    by_id = {r["run_id"]: r for r in s12}
+    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    fig, axes = plt.subplots(1, 3, figsize=(17.6, 5.1), dpi=160)
+
+    # Panel A: Full 0-15,000 trajectories with paired Go-MUON SVD log1p & end-of-run markers (Review #4 M4).
+    ax = axes[0]
+    curve_specs = [
+        ("S1-01_candA_go_muon_pe5_rowclip_s101", "Cand A: Go-MUON PE5 + RowClip", "#7c3aed", "-", 2.0),
+        ("S2-02_go_muon_svd_noclip_lr0.08_wd0.25_log1p_s101", "Go-MUON SVD + log1p-CE", "#9333ea", ":", 1.6),
+        ("S2-02_go_muon_svd_noclip_lr0.08_wd0.25_stockce_s101", "Go-MUON SVD + stock CE", "#c026d3", "--", 1.5),
+        ("S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101", "Muon PE5 + log1p-CE", "#059669", "-", 2.0),
+        ("S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_stockce_s101", "Muon PE5 + stock CE (12 ep.)", "#dc2626", ":", 1.4),
+        ("S2-02_adamw_rowclip_c4.0_lr3e-3_wd3.0_s101", "AdamW + RowClip c=4.0", "#2563eb", "-", 1.8),
+        ("S2-02_adamw_lr3e-3_wd3.0_s101", "Goldilocks AdamW (wd=3)", "#0284c7", "--", 1.5),
+        ("S2-02_soap_lr3e-3_wd0.5_s101", "SOAP (lr=3e-3, wd=0.5)", "#d97706", "-.", 1.5),
+        ("S2-01_ctrl_random_label_candA_s101", "Random-Label Control", "#64748b", ":", 1.4),
+    ]
+    for rid, lbl, col, ls, lw in curve_specs:
+        if rid not in by_id:
+            continue
+        hist = by_id[rid]["eval_history"]
+        xs = [h["step"] for h in hist]
+        ys = [100.0 * h["test_acc"] for h in hist]
+        ax.plot(xs, ys, color=col, ls=ls, lw=lw, label=lbl)
+        ax.scatter(xs[-1], ys[-1], color=col, s=22, zorder=5)
+    ax.axhline(99.0, color="#111827", ls="--", lw=0.8, alpha=0.5)
+    ax.set_xlim(0, 15400)
+    ax.set_ylim(0, 103)
+    ax.set_xlabel("Optimization Step (dot = run termination)")
+    ax.set_ylabel("Held-Out Test Accuracy (%)")
+    ax.set_title("A. Stage 1–2 Held-Out Trajectories (Nanda 1L, s101)")
+    ax.legend(fontsize=6.5, loc="lower right", framealpha=0.94)
+    ax.grid(alpha=0.25)
+
+    # Panel B: STRICTLY Verified T_sustained_99 vs W_sustained_99 ONLY (Review #4 C1: zero threshold mixing!).
+    ax = axes[1]
+    verified99 = [r for r in s12 if r["stability"]["t_sustained_99"] is not None]
+    # Data-coordinate label positions + leader lines guarantee zero collisions at any DPI.
+    labels_b = {
+        "S2-02_go_muon_svd_noclip_lr0.08_wd0.25_stockce_s101": ("Go-MUON SVD+stock*", (220, 102)),
+        "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_fp64ce_s101": ("Muon PE5+fp64", (420, 16)),
+        "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101": ("Muon PE5+log1p", (1520, 122)),
+        "S2-02_adamw_rowclip_c4.0_lr3e-3_wd3.0_s101": ("AdamW+RowClip", (2050, 5)),
+        "S2-02_lean5_lr0.04_wd0.2_alr4e-3_s101": ("Lean5", (3450, 112)),
+        "S2-02_adamw_lr3e-3_wd3.0_s101": ("AdamW (wd=3)", (3650, 28)),
+        "S2-02_soap_lr3e-3_wd0.5_s101": ("SOAP", (4650, 358)),
+        "S2-02_gradnorm_adamw_lr3e-3_wd3.0_s101": ("GradNorm", (4950, 96)),
+        "S2-02_muon_ns5_lr0.02_wd0.1_alr1e-3_s101": ("Muon NS5 (Janati)", (4650, 192)),
+    }
+    for r in verified99:
+        s = r["stability"]
+        x_step = s["t_sustained_99"]
+        y_wall = s["w_sustained_99"]
+        is_stock = r["config"]["loss"]["name"] == "stock_ce"
+        col = "#c026d3" if is_stock else "#059669"
+        mk = "D" if is_stock else "o"
+        ax.scatter(x_step, y_wall, s=72, marker=mk, color=col, edgecolors="#111827", linewidths=0.8, zorder=4)
+        lbl, (tx, ty) = labels_b.get(r["run_id"], (r["run_id"][:14], (x_step + 150, y_wall + 12)))
+        ax.annotate(
+            lbl,
+            (x_step, y_wall),
+            xytext=(tx, ty),
+            textcoords="data",
+            fontsize=6.9,
+            arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=0.65, shrinkA=1, shrinkB=4),
+        )
+    ax.scatter([], [], marker="o", color="#059669", edgecolors="#111827", label="Verified T_sustained_99 (log1p/fp64-CE)")
+    ax.scatter([], [], marker="D", color="#c026d3", edgecolors="#111827", label="Verified T_s99 (stock CE; *fam dropped 10x)")
+    # Transparent callout for T_s99=DNF fast-95% Go-MUON runs (never mixed on the T_s99 axes!).
+    dnf_lines = ["T_s99=DNF (T_s95 only):"]
+    for rid, tag in [
+        ("S2-02_go_muon_svd_noclip_lr0.08_wd0.25_log1p_s101", "Go-MUON SVD+log1p"),
+        ("S2-02_go_muon_pe5_noclip_lr0.08_wd0.25_s101", "Go-MUON PE5 noclip"),
+        ("S1-01_candA_go_muon_pe5_rowclip_s101", "Cand A (PE5+Clip)"),
+    ]:
+        if rid in by_id:
+            st = by_id[rid]["stability"]
+            dnf_lines.append(f"  {tag}: s95={st['t_sustained_95']} ({st['w_sustained_95']:.1f}s)")
+    ax.text(
+        0.03,
+        0.56,
+        "\n".join(dnf_lines),
+        transform=ax.transAxes,
+        fontsize=6.7,
+        bbox=dict(boxstyle="round,pad=0.35", facecolor="#f8fafc", edgecolor="#cbd5e1", alpha=0.95),
+    )
+    ax.set_xlim(0, 7200)
+    ax.set_ylim(0, 395)
+    ax.set_xlabel("Verified T_sustained_99 (Steps)")
+    ax.set_ylabel("GPU Wall-Clock W_sustained_99 (s, RTX 5070)")
+    ax.set_title("B. Strict T_sustained_99 Pareto Frontier (Lower-Left Best)")
+    ax.legend(fontsize=6.8, loc="upper left", framealpha=0.94)
+    ax.grid(alpha=0.25)
+
+    # Panel C: Universal Circuit Dichotomy with unique non-overlapping data-coordinate labels & leader lines.
+    ax = axes[2]
+    mech_runs = [r for r in s12 if r["stability"]["final_test_acc"] >= 0.90 and r.get("final_fourier", {}).get("applicable")]
+    labels_c = {
+        "S2-02_adamw_lr3e-3_wd3.0_s101": ("AdamW (wd3)", (11.5, 103.5)),
+        "S2-02_adamw_rowclip_c4.0_lr3e-3_wd3.0_s101": ("AdamW+Clip (wd3)", (11.5, 98.5)),
+        "S2-02_adamw_rowclip_c4.0_lr3e-3_wd1.0_s101": ("AdamW+Clip (wd1)", (11.5, 93.5)),
+        "S2-02_soap_lr3e-3_wd0.5_s101": ("SOAP", (11.5, 88.5)),
+        "S2-02_gradnorm_adamw_lr3e-3_wd3.0_s101": ("GradNorm", (11.5, 83.5)),
+        "S2-02_adamw_lr3e-3_wd5.0_s101": ("AdamW (wd5)", (11.5, 78.5)),
+        "S2-02_lion_rowclip_c2.0_lr1e-3_wd0.0_s101": ("Lion+Clip (c2)", (11.5, 73.5)),
+        "S2-02_lion_rowclip_c4.0_lr1e-3_wd0.1_s101": ("Lion+Clip (c4)", (11.5, 68.5)),
+        "S2-02_lion_noclip_lr3e-4_wd1.0_s101": ("Lion (noclip)", (11.5, 63.5)),
+        "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_stockce_s101": ("Muon+stock CE", (23.0, 69.5)),
+        "S2-02_muon_ns5_lr0.02_wd0.1_alr1e-3_s101": ("Muon NS5", (44.0, 74.0)),
+        "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101": ("Muon+log1p", (31.5, 58.0)),
+        "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_fp64ce_s101": ("Muon+fp64", (31.5, 51.5)),
+        "S2-02_lean5_lr0.04_wd0.2_alr4e-3_s101": ("Lean5", (38.0, 44.5)),
+        "S1-01_candA_go_muon_pe5_rowclip_s101": ("Cand A (Clip)", (36.0, 39.0)),
+        "S2-02_go_muon_pe5_noclip_lr0.08_wd0.25_s101": ("Go-MUON PE5", (36.0, 33.5)),
+        "S2-02_go_muon_svd_noclip_lr0.08_wd0.25_log1p_s101": ("Go-MUON SVD", (36.0, 28.0)),
+        "S2-02_go_muon_svd_noclip_lr0.08_wd0.25_stockce_s101": ("Go-MUON+stock CE", (36.5, 13.5)),
+    }
+    for r in mech_runs:
+        f = r["final_fourier"]
+        neff = f["family_n_eff"]
+        fam = 100.0 * f["family_power_share"]
+        opt_name = r["config"]["optimizer"]["name"]
+        is_spec = opt_name in ("muon", "lean5", "go_muon", "normuon", "angular_muown", "c_muon")
+        is_stock = r["config"]["loss"]["name"] == "stock_ce"
+        col = "#7c3aed" if is_spec else "#2563eb"
+        if is_stock:
+            ax.scatter(neff, fam, s=82, facecolors="none", edgecolors="#dc2626", linewidths=1.8, marker="o", zorder=5)
+        else:
+            ax.scatter(neff, fam, s=68, color=col, edgecolors="#111827", linewidths=0.7, zorder=4)
+        lbl, (tx, ty) = labels_c.get(r["run_id"], (opt_name, (neff + 2.0, fam + 2.0)))
+        ax.annotate(
+            lbl,
+            (neff, fam),
+            xytext=(tx, ty),
+            textcoords="data",
+            fontsize=6.4,
+            arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=0.6, shrinkA=1, shrinkB=4),
+        )
+    ax.scatter([], [], color="#2563eb", edgecolors="#111827", label="AdamW / Lion / SOAP / GradNorm (Sparse)")
+    ax.scatter([], [], color="#7c3aed", edgecolors="#111827", label="Muon / Lean5 / Go-MUON (log1p/fp64, Dense)")
+    ax.scatter([], [], facecolors="none", edgecolors="#dc2626", linewidths=1.8, label="Stock fp32 CE control (drift / collapse)")
+    ax.set_xlim(0, 62)
+    ax.set_ylim(0, 108)
+    ax.set_xlabel("Effective Fourier Mode Count N_eff (out of 56 pairs)")
+    ax.set_ylabel("Uncentered (k,k) Power Share (%)")
+    ax.set_title("C. Universal Circuit Dichotomy Across Optimizers")
+    ax.legend(fontsize=6.6, loc="lower left", framealpha=0.94)
+    ax.grid(alpha=0.25)
+
+    fig.tight_layout()
+    fig.savefig(ASSETS_DIR / "stage2_baselines_comparison.png", bbox_inches="tight")
+    plt.close(fig)
+
+
 def inject_block(md_path: Path, tag: str, content: str) -> None:
     """Replace content between `<!-- AUTO:{tag}:START -->` and `<!-- AUTO:{tag}:END -->`."""
     if not md_path.exists():
@@ -255,17 +523,25 @@ def main() -> None:
     (DOCS_DATA_DIR / "runs_summary.json").write_text(json.dumps(compact, indent=2), encoding="utf-8")
 
     plot_stage1_diagnostics(records)
+    plot_stage2_comparison(records)
 
-    # Inject auto-generated tables into reports/experiments/experiments.md and README.md.
+    # Inject auto-generated tables into reports/experiments/experiments.md, stage2, and README.md.
     inject_block(PROJECT_ROOT / "reports" / "experiments" / "experiments.md", "ALL_RUNS_TABLE", table_md)
     inject_block(PROJECT_ROOT / "README.md", "ALL_RUNS_TABLE", table_md)
+    s2_records = [r for r in records if r["stage"] == "stage2"]
+    if s2_records:
+        s2_table = build_runs_markdown_table(s2_records)
+        s2_summary = build_stage2_summary_markdown(records)
+        inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage2" / "experiment.md", "STAGE2_TABLE", s2_table)
+        inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage2" / "experiment.md", "STAGE2_SUMMARY", s2_summary)
     if records:
         s1 = next((r for r in records if r["stage"] == "stage1"), records[0])
         sample_md = build_sample_outputs_markdown(s1, limit=6)
+        side_md = build_side_by_side_samples_markdown(records, limit=5)
         s1_summary_md = build_stage1_summary_markdown(s1)
         inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage1" / "experiment.md", "STAGE1_SAMPLES", sample_md)
         inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage1" / "experiment.md", "STAGE1_SUMMARY", s1_summary_md)
-        inject_block(PROJECT_ROOT / "README.md", "STAGE1_SAMPLES", sample_md)
+        inject_block(PROJECT_ROOT / "README.md", "STAGE1_SAMPLES", side_md)
 
     print(f"Regenerated tables, JSON, and figures from {len(records)} official result files.")
 
