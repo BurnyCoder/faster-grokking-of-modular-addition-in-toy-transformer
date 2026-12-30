@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>FastGrok — Real-Time Training & Inference Dashboard</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root { --bg:#0b1020; --panel:#131b31; --border:#253256; --fg:#e8eefc; --muted:#95a4c6; --accent:#4cc9f0; --ok:#2ec4b6; --warn:#ffb703; --bad:#ef476f; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: Inter, system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--fg); }
+    header { padding:14px 22px; background:var(--panel); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
+    h1 { margin:0; font-size:18px; letter-spacing:0.2px; }
+    .pill { padding:4px 10px; border-radius:999px; font-size:12px; background:#1c2848; border:1px solid var(--border); color:var(--accent); }
+    .grid { display:grid; grid-template-columns: repeat(12, 1fr); gap:14px; padding:16px; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px; }
+    .col-6 { grid-column: span 6; } .col-12 { grid-column: span 12; } .col-4 { grid-column: span 4; } .col-8 { grid-column: span 8; }
+    @media (max-width: 960px) { .col-6, .col-4, .col-8 { grid-column: span 12; } }
+    .kpi-row { display:flex; gap:12px; flex-wrap:wrap; }
+    .kpi { flex:1; min-width:130px; background:#0f162a; border:1px solid var(--border); border-radius:8px; padding:10px; }
+    .kpi .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; }
+    .kpi .val { font-size:20px; font-weight:700; margin-top:4px; color:var(--accent); }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); }
+    .ok { color:var(--ok); font-weight:600; } .miss { color:var(--bad); font-weight:600; }
+    pre { background:#090d1a; border:1px solid var(--border); padding:10px; border-radius:8px; max-height:200px; overflow:auto; font-size:12px; color:#b8d4ff; }
+    input, button { background:#0f162a; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:13px; }
+    button { background:var(--accent); color:#07111f; font-weight:700; cursor:pointer; border:none; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>FastGrok — Real-Time Grokking Telemetry & Inference</h1>
+    <div>
+      <span id="statusPill" class="pill">Connecting SSE...</span>
+      <span id="hwPill" class="pill">GPU: — | RAM: —</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card col-12">
+      <div class="kpi-row">
+        <div class="kpi"><div class="lbl">Active Run</div><div class="val" id="kRun">—</div></div>
+        <div class="kpi"><div class="lbl">Step</div><div class="val" id="kStep">0</div></div>
+        <div class="kpi"><div class="lbl">Train Acc</div><div class="val" id="kTrainAcc">0.0%</div></div>
+        <div class="kpi"><div class="lbl">Test Acc</div><div class="val" id="kTestAcc">0.0%</div></div>
+        <div class="kpi"><div class="lbl">Wall Clock</div><div class="val" id="kWall">0.00s</div></div>
+        <div class="kpi"><div class="lbl">NLM cos(G,W)</div><div class="val" id="kCos">—</div></div>
+      </div>
+    </div>
+
+    <div class="card col-6"><div id="accPlot" style="height:310px;"></div></div>
+    <div class="card col-6"><div id="lossPlot" style="height:310px;"></div></div>
+
+    <div class="card col-6">
+      <h3 style="margin-top:0;">Live Sample Prompts vs. Model Predictions</h3>
+      <table><thead><tr><th>Prompt</th><th>Pred</th><th>Top-1 Prob</th><th>Status</th></tr></thead><tbody id="sampleBody"></tbody></table>
+    </div>
+    <div class="card col-6"><div id="specPlot" style="height:290px;"></div></div>
+
+    <div class="card col-12">
+      <h3 style="margin-top:0;">Interactive Checkpoint Inference & Weight-Loading Logs</h3>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+        <input id="ckptPath" style="flex:2; min-width:260px;" placeholder="checkpoints/stage1/S1-01.pt" />
+        <input id="inA" type="number" value="47" style="width:90px;" />
+        <input id="inB" type="number" value="85" style="width:90px;" />
+        <button onclick="runInfer()">Load Weights & Predict</button>
+      </div>
+      <pre id="inferLog">Ready for inference...</pre>
+    </div>
+  </div>
+
+<script>
+const steps=[], trAcc=[], teAcc=[], trLoss=[], teLoss=[];
+const darkLayout = (title, ytitle, ytype="linear") => ({
+  title: { text: title, font: { color:"#e8eefc", size:14 } },
+  paper_bgcolor:"#131b31", plot_bgcolor:"#0f162a", font:{ color:"#95a4c6" },
+  margin:{ t:38, r:16, b:40, l:52 },
+  xaxis:{ title:"Step", gridcolor:"#1f2b49" },
+  yaxis:{ title:ytitle, type:ytype, gridcolor:"#1f2b49" },
+  legend:{ orientation:"h", y:-0.2 }
+});
+Plotly.newPlot("accPlot", [
+  { x:steps, y:trAcc, name:"Train Acc", line:{ color:"#4cc9f0", width:2 } },
+  { x:steps, y:teAcc, name:"Test Acc",  line:{ color:"#2ec4b6", width:3 } }
+], darkLayout("Real-Time Accuracy", "Accuracy"));
+Plotly.newPlot("lossPlot", [
+  { x:steps, y:trLoss, name:"Train Loss (fp64)", line:{ color:"#ffb703", width:2 } },
+  { x:steps, y:teLoss, name:"Test Loss (fp64)",  line:{ color:"#ef476f", width:3 } }
+], darkLayout("Real-Time Cross-Entropy Loss", "Loss", "log"));
+Plotly.newPlot("specPlot", [{ x:[], y:[], type:"bar", marker:{ color:"#4cc9f0" } }],
+  darkLayout("Live Token Embedding Fourier Spectrum (W_E)", "L2 Norm"));
+
+let currentRun = null;
+const es = new EventSource("/api/stream");
+es.onopen = () => { document.getElementById("statusPill").textContent = "Live SSE Connected"; };
+es.onmessage = (msg) => {
+  const ev = JSON.parse(msg.data);
+  if (ev.type === "eval") {
+    if (currentRun !== ev.run_id) {
+      currentRun = ev.run_id;
+      steps.length = trAcc.length = teAcc.length = trLoss.length = teLoss.length = 0;
+    }
+    const m = ev.metrics;
+    steps.push(m.step); trAcc.push(m.train_acc); teAcc.push(m.test_acc);
+    trLoss.push(Math.max(m.train_loss_fp64, 1e-12)); teLoss.push(Math.max(m.test_loss_fp64, 1e-12));
+    document.getElementById("kRun").textContent = `${ev.run_id} (${ev.method})`;
+    document.getElementById("kStep").textContent = m.step;
+    document.getElementById("kTrainAcc").textContent = (m.train_acc * 100).toFixed(2) + "%";
+    document.getElementById("kTestAcc").textContent = (m.test_acc * 100).toFixed(2) + "%";
+    document.getElementById("kWall").textContent = m.train_wall_s.toFixed(2) + "s";
+    if (ev.hardware) {
+      document.getElementById("hwPill").textContent =
+        `VRAM: ${ev.hardware.gpu_vram_alloc_mb.toFixed(0)} MB (peak ${ev.hardware.gpu_vram_peak_mb.toFixed(0)} MB) | RAM: ${ev.hardware.proc_ram_gb.toFixed(2)} GB`;
+    }
+    Plotly.redraw("accPlot");
+    Plotly.redraw("lossPlot");
+    if (ev.samples) {
+      const tb = document.getElementById("sampleBody");
+      tb.innerHTML = ev.samples.map(s => `<tr><td>${s.prompt}</td><td>${s.prediction}</td><td>${(s.top3[0].prob*100).toFixed(1)}%</td><td class="${s.correct?'ok':'miss'}">${s.correct?'OK':'MISS'}</td></tr>`).join("");
+    }
+  } else if (ev.type === "mech") {
+    document.getElementById("kCos").textContent = ev.mech.nlm_grad_weight_cos.toFixed(4);
+    if (ev.embed_spectrum && ev.embed_spectrum.length) {
+      Plotly.react("specPlot", [{
+        x: ev.embed_spectrum.map((_, i) => i + 1),
+        y: ev.embed_spectrum,
+        type: "bar", marker: { color: "#4cc9f0" }
+      }], darkLayout("Live Token Embedding Fourier Spectrum (W_E)", "L2 Norm"));
+    }
+  }
+};
+
+async function runInfer() {
+  const res = await fetch("/api/infer", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      checkpoint_path: document.getElementById("ckptPath").value,
+      a: Number(document.getElementById("inA").value),
+      b: Number(document.getElementById("inB").value)
+    })
+  });
+  const data = await res.json();
+  document.getElementById("inferLog").textContent = (data.logs || []).join("\n") + "\n" + JSON.stringify(data.top5 || [], null, 2);
+}
+</script>
+</body>
+</html>

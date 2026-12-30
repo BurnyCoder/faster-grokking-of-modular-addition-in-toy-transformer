@@ -1,0 +1,249 @@
+"""Typed experiment configuration, .env loading, and deterministic precision setup.
+
+Global context:
+    Centralizes all hyperparameters for tasks, architectures, losses, optimizers,
+    and stability-aware evaluation protocols specified in `reports/preregistration.md`.
+    Disables TF32 globally (following Hampton et al., 2026, arXiv:2611.03156 §S6.1)
+    so 10-bit TF32 mantissa truncation on Blackwell/Ampere GPUs never corrupts
+    float32 cross-entropy collapse experiments.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import random
+import shutil
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Literal, Optional
+
+import numpy as np
+import torch
+from dotenv import load_dotenv
+
+# On Windows without MSVC (`cl`) or Triton, disable Dynamo/Inductor auto-compilation
+# used internally by `emerging_optimizers` (e.g. SOAP/Muown) so they execute cleanly
+# in eager CUDA without crashing on missing `cl.exe`.
+if os.name == "nt" and shutil.which("cl") is None:
+    torch._dynamo.config.disable = True
+
+TaskName = Literal[
+    "mod_add_nanda",
+    "mod_sub_nanda",
+    "mod_add_power",
+    "mod_div_power",
+    "s5_power",
+    "s5_nanda",
+    "random_label_nanda",
+]
+ModelName = Literal["nanda_1l", "power_2l"]
+LossName = Literal["log1p_ce", "stock_ce", "fp64_ce", "stablemax", "harmonic", "r2g"]
+OptimizerName = Literal[
+    "adamw",
+    "lion",
+    "muon",
+    "lean5",
+    "normuon",
+    "muon_hyperball",
+    "angular_muown",
+    "go_muon",
+    "soap",
+    "scion",
+    "orthograd_adamw",
+    "orthograd_sgd",
+    "grokfast_ema",
+    "egd_rsvd",
+    "egd_svd",
+    "gradnorm_adamw",
+    "c_adamw",
+    "c_muon",
+    "random_ortho",
+]
+ExecutionMode = Literal["gpu_resident", "eager_reference", "compile", "cudagraph"]
+
+
+@dataclass
+class TaskConfig:
+    """Dataset and train/test split configuration."""
+
+    name: TaskName = "mod_add_nanda"
+    modulus: int = 113
+    train_fraction: float = 0.30
+    split_seed: int = 101
+    batch_size: Optional[int] = None  # None = full-batch (Nanda 1L default)
+    drop_last: bool = False
+    power_exact_vocab_logits: bool = True  # Matches cliptogrok/grokfast (p+2 logits)
+
+
+@dataclass
+class ModelConfig:
+    """Toy Transformer architecture and Track 2 geometric-intervention flags."""
+
+    name: ModelName = "nanda_1l"
+    d_model: int = 128
+    num_heads: int = 4
+    num_layers: int = 1
+    d_mlp: int = 512
+    mlp_bias: bool = False  # False = Janati 226,048 params; True = Nanda App. A 226,688
+    # Track 2 controlled initialization & geometry flags (all disabled in Track 1A)
+    init_embed_scale: float = 1.0  # 1/16 = 0.0625 for Hampton et al. 2611.03156 Track 2
+    init_sphere_norm: Optional[float] = None  # cliptogrok project_to_sphere (Track 2 ONLY)
+    init_sphere_pattern: Literal["all", "edge", "edge_ln"] = "all"
+    normalized_readout: bool = False  # Track 2 unit-norm readout with scale tau
+    readout_tau: float = 10.0
+    spherical_residuals: bool = False  # Track 2 Yildirim 2603.05228 negative control
+
+
+@dataclass
+class LossConfig:
+    """Loss function and auxiliary representation regularizer settings."""
+
+    name: LossName = "log1p_ce"
+    harmonic_exponent: float = 1.0  # Baek et al. 2502.01628 HarMax exponent n
+    r2g_alpha: float = 0.08  # Tao et al. 2612.26251 repulsion coefficient
+    r2g_eps: float = 1e-6
+
+
+@dataclass
+class OptimizerConfig:
+    """Optimizer, spectral/curvature settings, and composable interface controls."""
+
+    name: OptimizerName = "go_muon"
+    lr: float = 0.05  # Primary (2D matrix or global) learning rate
+    aux_lr: float = 1e-3  # Auxiliary AdamW lr for embeddings/readout/1D params
+    weight_decay: float = 0.0  # Matrix / global decoupled weight decay
+    aux_weight_decay: float = 1.0  # Auxiliary AdamW decoupled weight decay
+    beta1: float = 0.9
+    beta2: float = 0.98  # Locked to Power/Nanda 0.98 (Review #1 R2)
+    momentum: float = 0.95  # Muon/Go-MUON momentum (Go-MUON default 0.8 via preset)
+    nesterov: bool = True
+    warmup_steps: int = 10
+    # Spectral / Polar orthogonalization parameters
+    polar_method: Literal["polar_express", "ns5", "svd"] = "polar_express"
+    polar_steps: int = 5
+    polar_dtype: Literal["float32", "bfloat16"] = "float32"
+    spectral_scale: bool = True  # False = Wang 2607.20512 Lean5
+    apply_spectral_to_embed_head: bool = False
+    # Go-MUON Kronecker curvature parameters (Che 2026 arXiv:2608.09763)
+    kfac_refresh_k: int = 4
+    kfac_beta_b: float = 0.97
+    kfac_eig_floor: float = 1e-6
+    # AngularMuown / NorMuon / MuonHyperball parameters
+    angular_c: float = 0.001
+    angular_p: float = 1.0
+    angular_warmup: int = 100
+    hyperball_radius: Optional[float] = None
+    # Composable interventions (strictly toggled for clean causal ablations)
+    row_clip_max_norm: Optional[float] = None  # Post-step per-row L2 clip (init_norm=None in Track 1A)
+    use_orthograd_interface: bool = False  # OrthoGrad on embeddings & readout only
+    use_grokfast_ema: bool = False
+    grokfast_alpha: float = 0.98
+    grokfast_lamb: float = 2.0
+    use_cautious_mask: bool = False
+    cautious_scale_wd: bool = False  # Strictly False by default (avoids 2411.16085 Alg. 2 confound)
+    egd_rank: Optional[int] = 36
+    gradnorm_c: float = 1.0
+
+
+@dataclass
+class TrainConfig:
+    """Training horizon, evaluation cadence, systems mode, and logging paths."""
+
+    seed: int = 101  # Default screening seed (never 0..19 confirmation seeds!)
+    search_budget: int = 10_000
+    stability_horizon: int = 10_000  # Mandatory post-crossing verification H_min (no truncation!)
+    eval_every_early: int = 10  # Every 10 steps for t <= eval_early_until
+    eval_early_until: int = 2_000
+    eval_every_late: int = 50  # Every 50 steps for t > eval_early_until
+    train_drop_trigger_acc: float = 0.99  # Every-step trigger post-memorization (Janati 2608.07436)
+    mech_eval_every: int = 500  # Cadence for DFT / norm / NLM diagnostics
+    execution_mode: ExecutionMode = "gpu_resident"
+    device: str = "cuda"
+    save_checkpoint: bool = False
+    resume_from: Optional[str] = None
+    live_dashboard_url: Optional[str] = None
+    log_dir: str = "logs"
+    results_dir: str = "results"
+    checkpoint_dir: str = "checkpoints"
+
+    @property
+    def total_budget(self) -> int:
+        """Total steps executed = search_budget + stability_horizon (no truncation loophole)."""
+        return self.search_budget + self.stability_horizon
+
+
+@dataclass
+class ExperimentConfig:
+    """Top-level manifest for one complete reproducible training + evaluation run."""
+
+    run_id: str = "S1-01"
+    stage: str = "stage1"
+    track: Literal["1A", "1B", "2", "control", "ablation"] = "1A"
+    method_label: str = "Go-MUON (PolarExp) + RowClip"
+    notes: str = ""
+    task: TaskConfig = field(default_factory=TaskConfig)
+    model: ModelConfig = field(default_factory=ModelConfig)
+    loss: LossConfig = field(default_factory=LossConfig)
+    optimizer: OptimizerConfig = field(default_factory=OptimizerConfig)
+    train: TrainConfig = field(default_factory=TrainConfig)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize full configuration hierarchy to a plain JSON-compatible dict."""
+        return asdict(self)
+
+    def to_json(self) -> str:
+        """Serialize configuration to formatted JSON string."""
+        return json.dumps(self.to_dict(), indent=2, sort_keys=True)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ExperimentConfig":
+        """Reconstruct a typed ExperimentConfig from a serialized dictionary."""
+        return cls(
+            run_id=data["run_id"],
+            stage=data.get("stage", "stage1"),
+            track=data.get("track", "1A"),
+            method_label=data.get("method_label", ""),
+            notes=data.get("notes", ""),
+            task=TaskConfig(**data["task"]),
+            model=ModelConfig(**data["model"]),
+            loss=LossConfig(**data["loss"]),
+            optimizer=OptimizerConfig(**data["optimizer"]),
+            train=TrainConfig(**data["train"]),
+        )
+
+
+def load_env_defaults() -> dict[str, str]:
+    """Load local `.env` overrides if present without requiring secrets."""
+    load_dotenv(override=False)
+    return {
+        "device": os.getenv("FASTGROK_DEVICE", "cuda"),
+        "log_dir": os.getenv("FASTGROK_LOG_DIR", "logs"),
+        "results_dir": os.getenv("FASTGROK_RESULTS_DIR", "results"),
+        "checkpoint_dir": os.getenv("FASTGROK_CHECKPOINT_DIR", "checkpoints"),
+        "hf_namespace": os.getenv("FASTGROK_HF_NAMESPACE", "BurnyCoder"),
+    }
+
+
+def configure_determinism_and_precision(seed: int) -> torch.device:
+    """Seed Python, NumPy, and PyTorch RNGs and strictly disable TF32 precision loss.
+
+    Local explanation:
+        Sets identical seeds across CPU and CUDA and turns off TF32 matmul/cuDNN
+        rounding so float32 comparisons remain faithful to exact IEEE-754 float32.
+    Global context:
+        Required by Hampton et al. (2026, arXiv:2611.03156 §S6.1) and Adversarial Review #1
+        to avoid 10-bit TF32 mantissa truncation on Blackwell/Ampere GPUs.
+    """
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+        # Disable TF32 so matmuls use true 23-bit IEEE-754 float32 mantissa.
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+        torch.set_float32_matmul_precision("highest")
+        return torch.device("cuda")
+    return torch.device("cpu")
