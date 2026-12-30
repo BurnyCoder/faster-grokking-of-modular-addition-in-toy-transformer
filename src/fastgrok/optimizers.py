@@ -6,11 +6,13 @@ Global context:
     `AdaptiveMuon` [NorMuon], `MuonHyperball`, `Scion`, `SOAP`,
     `OrthogonalizedOptimizer`, `muon_utils.newton_schulz`) alongside faithful
     implementations of:
-      - `GoMuonOptimizer` (Che, 2026, arXiv:2608.09763 Eqs. 17-35) with Review #1 C7 &
-        Review #2 C3 hardening: active-token slicing in `_bwd_hook` (preventing 67-75%
-        zero-grad token contamination of `cov_a` & 3x-4x under-shrinkage of `cov_b`),
-        float64 trace-normalized OAS shrinkage, Eq. (35) aspect scaling `sqrt(max(1,m/n))`,
-        zero `.item()` CUDA stalls, and selectable exact-SVD vs. Polar Express.
+      - `GoMuonOptimizer` (Che, 2026, arXiv:2608.09763 Eqs. 17-35) with Review #1 C7,
+        Review #2 C3, and Review #3 M1/M2 hardening: active-token slicing in `_bwd_hook`
+        (preventing 67-75% zero-grad token contamination of `cov_a` & 3x-4x under-shrinkage
+        of `cov_b`), scale-normalized float32 Gram -> float64 OAS shrinkage (~1e-7..8e-7 OAS
+        rel error, up to ~2.4e-3 on P_A for spiked Layer-0 activations), dimension-batched
+        exact float64 `eigh` (~2.2e-9 parity), Eq. (35) aspect scaling `sqrt(max(1,m/n))`,
+        float64 `B_bar` preservation across checkpoint resume, and selectable SVD vs Polar Express.
       - `AngularMuownOptimizer` (Hubler et al., 2026, arXiv:2606.23637 Alg. 1) with
         post-clip `w -> (g, U)` re-sync and decoupled radial Adam LR.
       - `CautiousAdamW` & `CautiousMuon` (Liang et al., 2024/2026, arXiv:2411.16085)
@@ -135,10 +137,10 @@ def oas_shrinkage_fp64(cov: torch.Tensor, n_samples: int) -> torch.Tensor:
     tr_s2 = (S_norm * S_norm).sum()
     denom = (float(max(n_samples, 1)) + 1.0 - 2.0 / d) * (tr_s2 - (tr_s * tr_s) / d)
     num = (1.0 - 2.0 / d) * tr_s2 + tr_s * tr_s
-    bad_denom = (~torch.isfinite(denom)) | (denom <= 1e-30)
+    bad_denom = (~torch.isfinite(denom)) | (denom <= 1e-30) | (~torch.isfinite(S_norm).all())
     safe_denom = torch.where(bad_denom, torch.ones_like(denom), denom)
     lam = torch.where(bad_denom, torch.ones_like(denom), (num / safe_denom).clamp(0.0, 1.0))
-    return (1.0 - lam) * S_norm + lam * eye
+    return torch.where(bad_denom, eye, (1.0 - lam) * S_norm + lam * eye)
 
 
 def inv_fourth_root_spd(mat_fp64: torch.Tensor, eig_floor: float = 1e-6) -> torch.Tensor:
@@ -147,6 +149,57 @@ def inv_fourth_root_spd(mat_fp64: torch.Tensor, eig_floor: float = 1e-6) -> torc
     inv_quarter = eigvals.clamp(min=eig_floor).pow(-0.25)
     res = (eigvecs * inv_quarter.unsqueeze(0)) @ eigvecs.T
     return res.to(torch.float32)
+
+
+def _normalized_gram_fp64(mat: torch.Tensor) -> torch.Tensor:
+    """Compute scale-normalized Gram matrix `(M^T M) / N` via fast float32 GEMM -> float64.
+
+    Local explanation:
+        Casts `mat` to float32, normalizes by its max absolute entry (preventing float32
+        underflow down to 1e-37), runs the `(d, N) @ (N, d)` GEMM in fast float32 (~50x
+        faster than float64 on consumer GeForce GPUs), and casts the small `(d, d)` Gram
+        matrix to float64 for OAS shrinkage. Empirically yields ~1e-7..8e-7 relative error
+        on OAS matrices (up to ~2.4e-3 on M^{-1/4} for heavily spiked Layer-0 activations;
+        Review #3 M2).
+    """
+    d = mat.shape[-1]
+    if mat.numel() == 0:
+        return torch.eye(d, dtype=torch.float64, device=mat.device)
+    mat32 = mat.to(torch.float32)
+    n_tok = max(int(mat32.shape[0]), 1)
+    max_abs = mat32.abs().amax()
+    is_zero = (~torch.isfinite(max_abs)) | (max_abs <= 1e-37)
+    safe_scale = torch.where(is_zero, torch.ones_like(max_abs), max_abs)
+    unit = torch.where(is_zero, torch.zeros_like(mat32), mat32 / safe_scale)
+    gram32 = (unit.T @ unit) / float(n_tok)
+    return gram32.to(torch.float64)
+
+
+def inv_fourth_root_spd_batch(mats_fp64: list[torch.Tensor], eig_floor: float = 1e-6) -> list[torch.Tensor]:
+    """Compute exact float64 `M^{-1/4}` for a batch of same-shape SPD matrices.
+
+    Local explanation:
+        Stacks same-dimension `(d, d)` float64 factors into `(B, d, d)` and runs batched
+        `torch.linalg.eigh`. For `d <= 256` on CUDA devices, CPU multi-threaded batched
+        float64 `eigh` is ~4.8x faster than cuSOLVER while producing exact IEEE-754 float64
+        eigendecompositions; larger `d > 256` runs batched on the target device.
+    """
+    if not mats_fp64:
+        return []
+    dev = mats_fp64[0].device
+    d = mats_fp64[0].shape[0]
+    stacked = torch.stack(mats_fp64, dim=0)
+    if dev.type == "cuda" and d <= 256:
+        eigvals, eigvecs = torch.linalg.eigh(stacked.cpu())
+        inv_q = eigvals.clamp(min=eig_floor).pow(-0.25)
+        res = torch.bmm(eigvecs * inv_q.unsqueeze(-2), eigvecs.transpose(-1, -2)).to(
+            device=dev, dtype=torch.float32
+        )
+    else:
+        eigvals, eigvecs = torch.linalg.eigh(stacked)
+        inv_q = eigvals.clamp(min=eig_floor).pow(-0.25)
+        res = torch.bmm(eigvecs * inv_q.unsqueeze(-2), eigvecs.transpose(-1, -2)).to(torch.float32)
+    return [res[i] for i in range(res.shape[0])]
 
 
 class GoMuonOptimizer(torch.optim.Optimizer):
@@ -232,12 +285,11 @@ class GoMuonOptimizer(torch.optim.Optimizer):
                         x_act, g_act = x, g_scaled
                 else:
                     x_act, g_act = x, g_scaled
-                x2d = x_act.reshape(-1, x_act.shape[-1]).to(torch.float64)
-                g2d = g_act.reshape(-1, g_act.shape[-1]).to(torch.float64)
+                x2d = x_act.reshape(-1, x_act.shape[-1])
+                g2d = g_act.reshape(-1, g_act.shape[-1])
                 n_tok = int(x2d.shape[0])
-                denom = float(max(n_tok, 1))
-                self._last_a[w] = ((x2d.T @ x2d) / denom, n_tok)
-                self._last_b[w] = ((g2d.T @ g2d) / denom, n_tok)
+                self._last_a[w] = (_normalized_gram_fp64(x2d), n_tok)
+                self._last_b[w] = (_normalized_gram_fp64(g2d), n_tok)
 
             self._handles.append(mod.register_forward_hook(_fwd_hook))
             self._handles.append(mod.register_full_backward_hook(_bwd_hook))
@@ -260,7 +312,17 @@ class GoMuonOptimizer(torch.optim.Optimizer):
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         sd = dict(state_dict)
         self.step_count = int(sd.pop("step_count", 0))
+        # Review #3 M1: PyTorch Optimizer.load_state_dict() casts all floating state tensors
+        # to param.dtype (float32). Preserve exact float64 precision on `B_bar`!
+        saved_b_bar: dict[int, torch.Tensor] = {}
+        raw_state = sd.get("state", {})
+        for idx_key, st_dict in raw_state.items():
+            if isinstance(st_dict, dict) and isinstance(st_dict.get("B_bar"), torch.Tensor):
+                saved_b_bar[int(idx_key)] = st_dict["B_bar"].detach().clone().to(torch.float64)
         super().load_state_dict(sd)
+        for idx, p in enumerate(self.param_groups[0]["params"]):
+            if idx in saved_b_bar and p in self.state:
+                self.state[p]["B_bar"] = saved_b_bar[idx].to(device=p.device, dtype=torch.float64)
         self.prepare_step()
 
     @torch.no_grad()
@@ -285,10 +347,11 @@ class GoMuonOptimizer(torch.optim.Optimizer):
         refresh_now = (self.step_count % k) == 0
         ema_decay = beta_b ** k
 
+        # Phase 1: Initialize states & batch exact float64 OAS + M^{-1/4} by matrix dimension.
+        pending_by_dim: dict[int, list[tuple[dict[str, Any], str, torch.Tensor]]] = {}
         for w in group["params"]:
             if w.grad is None:
                 continue
-            g = w.grad
             m, n = w.shape
             state = self.state[w]
             if len(state) == 0:
@@ -296,7 +359,6 @@ class GoMuonOptimizer(torch.optim.Optimizer):
                 state["P_A"] = torch.eye(n, dtype=torch.float32, device=w.device)
                 state["P_B"] = torch.eye(m, dtype=torch.float32, device=w.device)
                 state["B_bar"] = None
-
             if refresh_now and w in self._last_a and w in self._last_b:
                 cov_a, n_a = self._last_a.pop(w)
                 cov_b, n_b = self._last_b.pop(w)
@@ -306,8 +368,21 @@ class GoMuonOptimizer(torch.optim.Optimizer):
                     state["B_bar"] = b_shrunk
                 else:
                     state["B_bar"] = ema_decay * state["B_bar"] + (1.0 - ema_decay) * b_shrunk
-                state["P_A"] = inv_fourth_root_spd(a_shrunk, eig_floor=eig_floor)
-                state["P_B"] = inv_fourth_root_spd(state["B_bar"], eig_floor=eig_floor)
+                pending_by_dim.setdefault(n, []).append((state, "P_A", a_shrunk))
+                pending_by_dim.setdefault(m, []).append((state, "P_B", state["B_bar"]))
+
+        for entries in pending_by_dim.values():
+            roots = inv_fourth_root_spd_batch([e[2] for e in entries], eig_floor=eig_floor)
+            for (st, key, _), root in zip(entries, roots):
+                st[key] = root
+
+        # Phase 2: Matched map-back polar step per matrix parameter.
+        for w in group["params"]:
+            if w.grad is None:
+                continue
+            g = w.grad
+            m, n = w.shape
+            state = self.state[w]
 
             buf_m = state["M"]
             buf_m.mul_(beta).add_(g, alpha=1.0 - beta)

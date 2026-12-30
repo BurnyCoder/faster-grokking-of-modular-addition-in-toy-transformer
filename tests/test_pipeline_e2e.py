@@ -139,7 +139,21 @@ def test_review2_checkpoint_resume_parity(tmp_path: Path):
         )
         res_p1 = run_experiment(cfg_p1)
 
-        # Part 2: resume from step 10 -> 20.
+        # Part 2: resume from step 10 -> 20 (also verify Go-MUON B_bar remains float64, Review #3 M1!).
+        if opt_name == "go_muon":
+            from fastgrok.models import build_model
+            from fastgrok.optimizers import build_optimizer
+
+            m_chk = build_model(base_kwargs["model"], 18, 17, 3, torch.device("cpu"))
+            co_chk = build_optimizer(m_chk, base_kwargs["optimizer"])
+            opt_sd = torch.load(Path(res_p1["checkpoint_path"]).with_suffix(".opt.pt"), weights_only=False)
+            co_chk.load_state_dict(opt_sd)
+            assert co_chk.go_muon is not None
+            for p_m in co_chk.go_muon.param_groups[0]["params"]:
+                b_bar = co_chk.go_muon.state[p_m]["B_bar"]
+                assert b_bar is not None and b_bar.dtype == torch.float64, "Go-MUON B_bar truncated to float32!"
+            co_chk.cleanup()
+
         cfg_p2 = ExperimentConfig(
             run_id=f"p2_{opt_name}",
             **base_kwargs,
@@ -161,7 +175,7 @@ def test_review2_checkpoint_resume_parity(tmp_path: Path):
         assert res_p2["steps_executed"] == 20
         loss_full = res_full["eval_history"][-1]["train_loss_fp64"]
         loss_res = res_p2["eval_history"][-1]["train_loss_fp64"]
-        assert abs(loss_full - loss_res) < 1e-5, f"Resume mismatch for {opt_name}: {loss_full} vs {loss_res}"
+        assert abs(loss_full - loss_res) < 1e-6, f"Resume mismatch for {opt_name}: {loss_full} vs {loss_res}"
 
 
 def test_review2_cudagraph_end_to_end_parity(tmp_path: Path):
