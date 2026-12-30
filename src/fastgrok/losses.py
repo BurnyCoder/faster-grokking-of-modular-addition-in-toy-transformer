@@ -51,12 +51,13 @@ def accurate_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torch
     """
     B, C = logits.shape
     # Gather true-class logit z_y of shape (B, 1).
-    z_y = logits.gather(dim=-1, index=targets.unsqueeze(-1))
-    # Build exact non-target index mask (B, C) and reshape non-target logits to (B, C - 1).
-    # Avoiding masked_fill(-inf) guarantees zero 0 * inf = NaN gradients in autograd.
-    mask = torch.ones((B, C), dtype=torch.bool, device=logits.device)
-    mask.scatter_(dim=-1, index=targets.unsqueeze(-1), value=False)
-    z_other = logits[mask].view(B, C - 1)
+    t_col = targets.unsqueeze(-1)
+    z_y = logits.gather(dim=-1, index=t_col)
+    # Zero-sync, CUDAGraph-safe integer gather of all C - 1 non-target logits (Review #2 C4).
+    # Avoids boolean masking (`aten::nonzero` host sync) and `-inf` masking (0*inf NaNs).
+    idx = torch.arange(C - 1, device=logits.device, dtype=torch.long).unsqueeze(0)
+    other_idx = idx + (idx >= t_col).to(torch.long)
+    z_other = logits.gather(dim=-1, index=other_idx)
     # Margin difference delta_j = z_j - z_y; negative log-margin x = logsumexp(delta).
     x = torch.logsumexp(z_other - z_y, dim=-1)
     # Exact branch-free softplus using torch.log1p (accurate down to float32 underflow ~1e-38).
@@ -78,8 +79,8 @@ def stablemax_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torc
         Matches Prieto et al. (2025, arXiv:2501.04697 Eqs. 5-6) exactly (without
         discontinuity-introducing eps in the denominator since 1 - x > 1 for x < 0).
     """
-    # Exact continuous piecewise s(x) > 0 everywhere on R.
-    s_x = torch.where(logits >= 0.0, logits + 1.0, 1.0 / (1.0 - logits))
+    # Clamp negative branch to <= 0.0 before 1/(1 - x) to prevent 0 * inf = NaN at logits == 1.0 (Review #2 C4).
+    s_x = torch.where(logits >= 0.0, logits + 1.0, 1.0 / (1.0 - logits.clamp(max=0.0)))
     log_probs = torch.log(s_x) - torch.log(s_x.sum(dim=-1, keepdim=True))
     return -log_probs.gather(dim=-1, index=targets.unsqueeze(-1)).mean()
 
@@ -125,8 +126,8 @@ def r2g_repulsion_loss(
     B = value_vectors.shape[0]
     if B <= 1:
         return value_vectors.new_zeros(())
-    # Random cyclic shift in [1, B-1] guarantees a strict derangement (no self-pairs).
-    shift = int(torch.randint(1, B, (1,), device=value_vectors.device).item())
+    # Sample cyclic shift on CPU to avoid a CUDA-to-CPU `.item()` host stall (Review #2 M1).
+    shift = int(torch.randint(1, B, (1,)).item())
     v_perm = torch.roll(value_vectors, shifts=shift, dims=0)
     # Sum L2 distances across sequence positions (a, b, =) and average over batch B.
     pos_dists = torch.linalg.vector_norm(value_vectors - v_perm, dim=-1)  # (B, T)

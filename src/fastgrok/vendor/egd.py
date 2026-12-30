@@ -61,12 +61,18 @@ def apply_egd_preconditioner(
     for p in params:
         if p.grad is None or p.grad.ndim != 2:
             continue
-        G = p.grad.detach()
+        G64 = p.grad.detach().to(torch.float64)
+        fnorm = G64.norm()
+        if not torch.isfinite(fnorm) or float(fnorm.item()) <= 1e-300:
+            continue
+        # Scale-normalize G in float64 before SVD/RSVD so tiny post-memorization gradients
+        # (1e-8..1e-20) never freeze under an absolute singular-value cutoff (Review #2 C9).
+        G = (G64 / fnorm).to(torch.float32)
         if rank_svd is not None:
             U, S, _ = randomized_svd_torch(G, rank=rank_svd, n_iter=n_iter)
         else:
             U, S, _ = torch.linalg.svd(G, full_matrices=False)
-        # Invert singular values with safe floor (1e-6 avoids float32 tail-noise blowup).
-        S_inv = torch.where(S > eps, 1.0 / S.clamp(min=eps), torch.zeros_like(S))
+        s_thresh = eps * S.max().clamp(min=1e-12)
+        S_inv = torch.where(S > s_thresh, 1.0 / S.clamp(min=s_thresh), torch.zeros_like(S))
         G_precond = (U * S_inv.unsqueeze(0)) @ (U.T @ G)
-        p.grad.copy_(G_precond)
+        p.grad.copy_(G_precond.to(p.grad.dtype))

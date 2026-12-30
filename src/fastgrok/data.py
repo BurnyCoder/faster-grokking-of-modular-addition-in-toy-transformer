@@ -42,11 +42,10 @@ class DatasetBundle:
     def format_example(self, inp: torch.Tensor, target: int, pred: Optional[int] = None) -> str:
         """Render a human-readable equation string for live dashboards and reports."""
         toks = inp.detach().cpu().tolist()
-        if len(toks) == 3:
-            a, b, _ = toks
-            base = f"{a} {self.op_symbol} {b} (mod {self.modulus}) = {target}"
+        a, b = (toks[0], toks[1]) if len(toks) == 3 else (toks[0], toks[2])
+        if self.task_name.startswith("s5"):
+            base = f"perm[{a}] o perm[{b}] (S5) = perm[{target}]"
         else:
-            a, _, b, _ = toks
             base = f"{a} {self.op_symbol} {b} (mod {self.modulus}) = {target}"
         if pred is not None:
             mark = "OK" if pred == target else "MISS"
@@ -126,12 +125,14 @@ def build_dataset(cfg: TaskConfig, device: torch.device) -> DatasetBundle:
             all_targets = (a + b) % p
             op_symbol = "+"
         else:
-            # Modular division (a * b^{-1}) mod p for 0 <= a < p, 1 <= b < p (Fermat inverse).
+            # Modular division (a * b^{-1}) mod p for 0 <= a < p, 1 <= b < p (requires prime p).
+            if p < 2 or any(p % d == 0 for d in range(2, int(p**0.5) + 1)):
+                raise ValueError(f"mod_div_power requires prime modulus p, got {p}")
             x = torch.arange(p, dtype=torch.long)
             y = torch.arange(1, p, dtype=torch.long)
             a, b = torch.meshgrid(x, y, indexing="ij")
             a, b = a.reshape(-1), b.reshape(-1)
-            inv_table = torch.tensor([0] + [pow(i, p - 2, p) for i in range(1, p)], dtype=torch.long)
+            inv_table = torch.tensor([0] + [pow(i, -1, p) for i in range(1, p)], dtype=torch.long)
             all_targets = (a * inv_table[b]) % p
             op_symbol = "/"
         eq_tok = torch.full_like(a, p)

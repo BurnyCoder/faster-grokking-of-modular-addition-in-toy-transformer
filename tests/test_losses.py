@@ -93,3 +93,43 @@ def test_r2g_repulsion_derangement_and_finite_grad():
     loss.backward()
     assert torch.isfinite(loss) and float(loss.item()) > 0.0
     assert torch.isfinite(v.grad).all()
+
+
+def test_review2_stablemax_at_one_and_accurate_ce_cudagraph():
+    # R6 (C4): StableMax must produce finite loss & grad right at logits == 1.0 (and boundary 0.0).
+    z_one = torch.tensor([[1.0, 0.0, -1.0, 1.0]], dtype=torch.float32, requires_grad=True)
+    loss_sm = stablemax_cross_entropy(z_one, torch.tensor([0]))
+    loss_sm.backward()
+    assert torch.isfinite(loss_sm)
+    assert torch.isfinite(z_one.grad).all()
+
+    # accurate_cross_entropy must capture cleanly inside CUDA CUDAGraph with zero sync / mask error!
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+        torch.manual_seed(9)
+        z_static = torch.randn(32, 113, device=device, requires_grad=True)
+        y_static = torch.randint(0, 113, (32,), device=device)
+
+        # Eager reference.
+        l_ref = accurate_cross_entropy(z_static, y_static)
+        g_ref = torch.autograd.grad(l_ref, z_static)[0].detach().clone()
+
+        # Side-stream warmup + CUDAGraph capture.
+        z_g = z_static.detach().clone().requires_grad_(True)
+        stream = torch.cuda.Stream(device=device)
+        stream.wait_stream(torch.cuda.current_stream(device=device))
+        with torch.cuda.stream(stream):
+            for _ in range(3):
+                z_g.grad = None
+                accurate_cross_entropy(z_g, y_static).backward()
+        torch.cuda.current_stream(device=device).wait_stream(stream)
+
+        graph = torch.cuda.CUDAGraph()
+        z_g.grad = None
+        with torch.cuda.graph(graph):
+            l_cap = accurate_cross_entropy(z_g, y_static)
+            l_cap.backward()
+        graph.replay()
+        torch.cuda.synchronize(device)
+        assert abs(float(l_cap.item()) - float(l_ref.item())) < 1e-5
+        assert torch.allclose(z_g.grad, g_ref, atol=1e-5)

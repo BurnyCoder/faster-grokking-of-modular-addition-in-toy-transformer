@@ -8,8 +8,8 @@
 
 ## Overall Status Summary
 
-- **Current Phase:** Stage 0 — Review Gate #1 complete (all 7 blocking issues fixed before coding; zero experiments run yet)
-- **Completed Runs:** 0 / 7 experimental stages
+- **Current Phase:** Phase 1 complete (Core package + Adversarial Review #2 + 28-test TDD suite); entering **Stage 1 (`S1-01`)** single-seed pilot (`seed=101`)
+- **Completed Runs:** 0 / 7 experimental stages (pre-training code & math audit complete)
 - **Seed Isolation Policy:** Stages 1–4 use strictly **screening seeds `{101, 102, 103}`** (pilot = `seed=101`); Stage 5 ablations use **`{101..105}`**; Stage 6 confirmation uses untouched **paired seeds `{0..19}` ($N=20$)**.
 - **No-Truncation Stability Horizon:** Every confirmatory run executes `search_budget + 10,000` steps ($H_{\min} = 10{,}000$; screening uses $H_{\min} = 5{,}000$). Evaluation cadence: every 10 steps ($t \le 2{,}000$), every 50 steps ($t > 2{,}000$), plus every-step train-acc drop trigger ($<99\%$).
 - **Estimated Total Time Remaining:** ~4–6 hours of RTX 5070 GPU compute across Stages 1–7 + ~1.5 hours for visuals, paper, GitHub Pages UI, and audits.

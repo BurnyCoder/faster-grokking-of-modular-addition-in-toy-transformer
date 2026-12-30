@@ -23,10 +23,10 @@ import numpy as np
 import torch
 from dotenv import load_dotenv
 
-# On Windows without MSVC (`cl`) or Triton, disable Dynamo/Inductor auto-compilation
-# used internally by `emerging_optimizers` (e.g. SOAP/Muown) so they execute cleanly
-# in eager CUDA without crashing on missing `cl.exe`.
-if os.name == "nt" and shutil.which("cl") is None:
+# On Windows without MSVC (`cl`), disable Dynamo Inductor compilation only when
+# invoking third-party modules decorated with `@torch.compile` (e.g., EO SOAP).
+HAS_WINDOWS_CL = (os.name != "nt") or (shutil.which("cl") is not None)
+if not HAS_WINDOWS_CL:
     torch._dynamo.config.disable = True
 
 TaskName = Literal[
@@ -137,14 +137,15 @@ class OptimizerConfig:
     hyperball_radius: Optional[float] = None
     # Composable interventions (strictly toggled for clean causal ablations)
     row_clip_max_norm: Optional[float] = None  # Post-step per-row L2 clip (init_norm=None in Track 1A)
+    row_clip_1d: bool = False  # False in Track 1A (preserves 1D LayerNorm); True for Track 2 cliptogrok
     use_orthograd_interface: bool = False  # OrthoGrad on embeddings & readout only
     use_grokfast_ema: bool = False
     grokfast_alpha: float = 0.98
     grokfast_lamb: float = 2.0
-    use_cautious_mask: bool = False
     cautious_scale_wd: bool = False  # Strictly False by default (avoids 2411.16085 Alg. 2 confound)
     egd_rank: Optional[int] = 36
     gradnorm_c: float = 1.0
+    capturable: bool = False  # Set True automatically when execution_mode == "cudagraph"
 
 
 @dataclass

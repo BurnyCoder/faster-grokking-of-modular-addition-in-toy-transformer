@@ -55,23 +55,28 @@ def clip_weight_norms(
     model: nn.Module,
     max_norm: float = 2.0,
     skip_patterns: Sequence[str] = DEFAULT_SKIP_PATTERNS,
+    clip_1d: bool = False,
     eps: float = 1e-8,
 ) -> None:
     """Post-step projection of decoder weight rows onto the L2 ball of radius `max_norm`.
 
     Local explanation:
-        For every parameter not matching `skip_patterns`, replaces each row `w_row`
+        For every eligible parameter not matching `skip_patterns`, replaces each row `w_row`
         with `w_row * min(1, max_norm / ||w_row||_2)` in-place; rows already inside
         the ball remain unchanged.
+        When `clip_1d=False` (Track 1A default), 1D parameters (LayerNorm gains & biases)
+        are left unclipped so PowerTransformer LayerNorm gains (L2 norm sqrt(128)=11.31)
+        are not collapsed 5.66x on step 1 (Review #2 C8). Set `clip_1d=True` strictly
+        for Track 2 exact `cliptogrok` reproduction with sphere init.
     Global context:
         Matches Eq. (1) and Algorithm 1 (`clip_weight_norms`) of `NiftyliuS/cliptogrok`.
-        Bounding decoder rows prevents high-norm memorization shortcuts and logit explosion
-        without requiring weight decay schedules.
     """
     if max_norm <= 0.0:
         return
     for name, param in model.named_parameters():
         if any(pat in name for pat in skip_patterns):
+            continue
+        if not clip_1d and param.ndim < 2:
             continue
         # Project rows exceeding max_norm back onto the L2 ball of radius max_norm.
         norm = param.norm(dim=-1, keepdim=True).clamp(min=eps)

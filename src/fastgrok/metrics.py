@@ -105,14 +105,20 @@ def compute_stability_metrics(
     t_sust_95, w_sust_95 = _find_sustained(0.95)
     t_sust_99, w_sust_99 = _find_sustained(0.99)
 
-    # Track post-crossing minimum test accuracy & <95% collapses after first 99% crossing.
+    # Track both full-run and matched-horizon [t_first_99, t_first_99 + H_min] collapse stats (Review #2 M6).
     post_min = None
     collapse_count = 0
+    horizon_min = None
+    horizon_collapse_count = 0
     if t_first_99 is not None:
         after = [a for s, a in zip(steps, te_accs) if s >= t_first_99]
+        in_horizon = [a for s, a in zip(steps, te_accs) if t_first_99 <= s <= t_first_99 + stability_horizon]
         if after:
             post_min = float(min(after))
             collapse_count = int(sum(1 for a in after if a < 0.95))
+        if in_horizon:
+            horizon_min = float(min(in_horizon))
+            horizon_collapse_count = int(sum(1 for a in in_horizon if a < 0.95))
 
     dnf_tr = t_train_99 is None
     dnf_te = (not dnf_tr) and (t_sust_99 is None)
@@ -130,6 +136,8 @@ def compute_stability_metrics(
         "delay_99": delay_99,
         "post_cross_min_test_acc": post_min,
         "collapse_count_after_99": collapse_count,
+        "horizon_min_test_acc": horizon_min,
+        "horizon_collapse_count": horizon_collapse_count,
         "collapsed": collapse_count > 0,
         "dnf_tr": dnf_tr,
         "dnf_te": dnf_te,
@@ -257,15 +265,17 @@ def compute_fourier_diagnostics(
             "excluded_train_loss": e_loss,
         }
 
-    # Adaptive K_95: smallest descending-power prefix reaching >= 95% held-out accuracy.
+    # Exact adaptive K_95 via binary search over 1..half (no coarse jumps across 21..56, Review #2 M6).
     k_95: Optional[int] = None
-    for k_cand in list(range(1, min(21, half + 1))) + [25, 30, 40, half]:
-        if k_cand > half:
-            continue
-        r_acc, _, _ = _eval_prefix(k_cand)
-        if r_acc >= 0.95:
-            k_95 = k_cand
-            break
+    if _eval_prefix(half)[0] >= 0.95:
+        lo, hi = 1, half
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if _eval_prefix(mid)[0] >= 0.95:
+                hi = mid
+            else:
+                lo = mid + 1
+        k_95 = lo
 
     # Embedding 1D DFT spectrum over the p numeric token rows.
     emb_weight = (
@@ -348,14 +358,20 @@ def compute_ce_zero_sum_error(logits: torch.Tensor, targets: torch.Tensor) -> di
     loss32 = F.cross_entropy(z32, targets)
     g32 = torch.autograd.grad(loss32, z32)[0]
     row_sum_err = float(g32.sum(dim=-1).abs().max().item()) * float(logits.shape[0])
-    # Relative L2 derivative error against exact float64 CE.
+    # Exact float64 cancellation-resistant reference (Review #2 M3: avoids stock fp64 collapse > 36.7).
     z64 = logits.detach().to(torch.float64).requires_grad_(True)
-    loss64 = F.cross_entropy(z64, targets)
+    loss64 = float64_cross_entropy(z64, targets)
     g64 = torch.autograd.grad(loss64, z64)[0]
     rel_err = float((g32.to(torch.float64) - g64).norm().item() / g64.norm().clamp(min=1e-30).item())
-    # Fraction of examples where float32 stock CE underflows to exact 0.0 while float64 > 0.
+    # Fraction of examples where float32 stock CE underflows to exact 0.0 while true loss > 0.
     per32 = F.cross_entropy(logits.detach().to(torch.float32), targets, reduction="none")
-    per64 = F.cross_entropy(logits.detach().to(torch.float64), targets, reduction="none")
+    B_c, C_c = logits.shape
+    t_col = targets.unsqueeze(-1)
+    idx = torch.arange(C_c - 1, device=logits.device).unsqueeze(0)
+    other_idx = idx + (idx >= t_col).to(torch.long)
+    z64_d = logits.detach().to(torch.float64)
+    x64 = torch.logsumexp(z64_d.gather(-1, other_idx) - z64_d.gather(-1, t_col), dim=-1)
+    per64 = torch.where(x64 > 0.0, x64 + torch.log1p(torch.exp(-x64.clamp(min=0.0))), torch.log1p(torch.exp(x64.clamp(max=0.0))))
     sc_frac = float(((per32 == 0.0) & (per64 > 0.0)).float().mean().item())
     return {
         "stock_ce_zero_sum_max_err": row_sum_err,
@@ -447,8 +463,23 @@ def estimate_step_flops(
                 opt_flops += 6.0 * opt_cfg.polar_steps * s_min * s_min * s_max
     if opt_cfg.name == "go_muon":
         k = max(opt_cfg.kfac_refresh_k, 1)
-        for m, n in layer_shapes:
-            # Amortized 1/K covariance + eigh + per-step P_B @ M @ P_A & map-back.
-            opt_flops += (2.0 * batch_size * seq_len * (m * m + n * n) + 10.0 * (m**3 + n**3)) / k
+        for idx_l, (m, n) in enumerate(layer_shapes):
+            # Active token count: final-layer out/MLP only process t=-1 (1 token); others T tokens.
+            is_last_block = idx_l >= 4 * (L - 1)
+            eff_toks = batch_size if (is_last_block and (idx_l % 4) != 0) else batch_size * seq_len
+            opt_flops += (2.0 * eff_toks * (m * m + n * n) + 10.0 * (m**3 + n**3)) / k
             opt_flops += 4.0 * (m * m * n + m * n * n)
+    elif opt_cfg.name == "soap":
+        for m, n in layer_shapes:
+            # Kronecker eigenbasis updates (amortized ~1/10) + per-step basis projections 2*(m^2 n + m n^2).
+            opt_flops += 4.0 * (m * m * n + m * n * n) + 1.0 * (m**3 + n**3)
+    elif opt_cfg.name == "egd_rsvd":
+        r = opt_cfg.egd_rank or 36
+        for m, n in layer_shapes:
+            r_eff = min(r, m, n)
+            opt_flops += 8.0 * m * n * r_eff + 14.0 * m * r_eff * r_eff
+    elif opt_cfg.name == "egd_svd":
+        for m, n in layer_shapes:
+            s_min, s_max = min(m, n), max(m, n)
+            opt_flops += 14.0 * s_min * s_min * s_max
     return float(train_flops + opt_flops)

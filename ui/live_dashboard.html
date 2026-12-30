@@ -117,7 +117,23 @@ es.onmessage = (msg) => {
     Plotly.redraw("lossPlot");
     if (ev.samples) {
       const tb = document.getElementById("sampleBody");
-      tb.innerHTML = ev.samples.map(s => `<tr><td>${s.prompt}</td><td>${s.prediction}</td><td>${(s.top3[0].prob*100).toFixed(1)}%</td><td class="${s.correct?'ok':'miss'}">${s.correct?'OK':'MISS'}</td></tr>`).join("");
+      tb.replaceChildren();
+      for (const s of ev.samples) {
+        const tr = document.createElement("tr");
+        const cells = [
+          String(s.prompt ?? ""),
+          String(s.prediction ?? ""),
+          ((s.top3 && s.top3[0] ? s.top3[0].prob : 0) * 100).toFixed(1) + "%",
+          s.correct ? "OK" : "MISS"
+        ];
+        cells.forEach((val, idx) => {
+          const td = document.createElement("td");
+          td.textContent = val;
+          if (idx === 3) td.className = s.correct ? "ok" : "miss";
+          tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      }
     }
   } else if (ev.type === "mech") {
     document.getElementById("kCos").textContent = ev.mech.nlm_grad_weight_cos.toFixed(4);

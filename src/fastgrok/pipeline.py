@@ -43,7 +43,9 @@ def run_experiment(cfg: ExperimentConfig) -> dict[str, Any]:
         device=device,
     )
 
-    # Phase 3: Build optimizer (upstream Emerging-Optimizers / Lion / Go-MUON / wrappers).
+    # Phase 3: Build optimizer (set capturable=True automatically for CUDA CUDAGraph mode).
+    if cfg.train.execution_mode == "cudagraph" and device.type == "cuda":
+        cfg.optimizer.capturable = True
     comp_opt = build_optimizer(model, cfg.optimizer)
 
     # Phase 4: Execute training, stability-aware evaluation, mechanistic diagnostics & JSON export.
