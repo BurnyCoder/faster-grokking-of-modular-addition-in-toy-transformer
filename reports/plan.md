@@ -1,0 +1,22 @@
+# Master Research & Engineering Plan (`reports/plan.md`)
+
+**Date:** 2026-12-30  
+**Goal:** Reproduce the true current empirical state-of-the-art fast-grokking implementations for modular addition in toy Transformers and surpass them in both **sustained optimization steps ($T_{\text{sustained}}^{99}$)** and **CUDA-synchronized GPU wall-clock time ($W_{\text{sustained}}^{99}$)** while maintaining zero post-grokking collapse and generalizing to non-commutative controls ($S_5$, modular division $\bmod 97$).
+
+## Phased Execution Architecture
+
+1. **Phase 0 — Literature, SoTA, Standardized Methods & Preregistration (In Progress)**
+   - Completed full-text reads of 23 papers + 9 upstream repos + PyTorch/NeMo libraries (`reports/literature-review.md`, `reports/state-of-the-art-review.md`, `reports/standardized-methods-review.md`).
+   - Write `reports/preregistration.md`, `reports/runs.md`, `reports/progress.md`, initial `README.md`, initialize `uv` + GitHub repo `BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer`, push BEFORE any results exist.
+   - Conduct independent NeurIPS-style Adversarial Review #1 (`reports/reviews/review_01_preregistration.md`).
+2. **Phase 1 — Modular TDD Core Package, Live Dashboard & Review Gate #2**
+   - Build `src/fastgrok/` (reusing `NVIDIA-NeMo/Emerging-Optimizers`, `lion-pytorch`, `torch.optim.Muon`, and cleanly vendored upstream `grokfast.py`, `orthograd.py`, `norms.py`, `egd.py`) + faithful `GO-MUON` (Che 2026) with Polar Express + `log1p`-CE + orbit-safe mechanistic metrics + GPU-resident/`CUDAGraph` trainer + real-time dashboard (`src/fastgrok/dashboard_server.py`, `ui/live_dashboard.html`).
+   - Full TDD unit & end-to-end smoke test suite in `tests/` (`uv run pytest -v`).
+   - Merge PR to GitHub, run independent Adversarial Review #2 (`reports/reviews/review_02_code_math.md`), fix any findings before training.
+3. **Phase 2 — Staged Experimental Execution & Continuous Publishing**
+   - Strictly follow staged rollout (Stage 1 single-seed Candidate A $\to$ Stage 2 fast baselines/controls <1h $\to$ Stage 3 Candidate B & Track 1B $\to$ Stage 4 Power 2L $p=97$ + $S_5$/mod-div controls + Track 2 $\to$ Stage 5 causal ablations & wall-clock frontier $\to$ Stage 6 10-seed confirmation & 2D Goldilocks sweeps $\to$ Stage 7 alternative methods).
+   - After every model train and eval: update `results/`, `reports/experiments/`, `reports/progress.md`, `reports/runs.md`, `README.md`, push to GitHub, upload checkpoints + example outputs to Hugging Face Collection (`BurnyCoder`), and run per-stage adversarial reviews in `reports/reviews/`.
+4. **Phase 3 — Automated Regeneration, Paper, GitHub Pages UI & Final Independent Audit**
+   - Run `scripts/regenerate_all.py` to generate all tables, LaTeX macros, publication figures, X/Twitter diagram, NeurIPS poster, animated grokking race GIF, and GitHub Pages JSON directly from `results/` (zero hand-typed numbers).
+   - Compile `paper/main.tex` $\to$ `reports/paper.pdf` (Libor "Burny" Burian, Hypercurious Lab, `burian.lib@gmail.com`, `2026-12-30`, AI statement at bottom of paper only).
+   - Deploy interactive UI to GitHub Pages (`docs/`), verify visually, complete `reports/summary.md`, `docs/`, and independent Final Audit (`reports/reviews/review_final_audit.md`).
