@@ -9,6 +9,7 @@ Global context:
 from __future__ import annotations
 
 import argparse
+import io
 import json
 from pathlib import Path
 from typing import Any
@@ -75,13 +76,13 @@ def upload_model_to_collection(
     repo_id = f"{namespace}/{repo_name}"
     api.create_repo(repo_id=repo_id, repo_type="model", exist_ok=True)
 
-    card_path = result_json.parent / f"{result_json.stem}_HF_README.md"
-    card_path.write_text(build_model_card(summary, repo_id), encoding="utf-8")
-
-    api.upload_file(path_or_fileobj=str(card_path), path_in_repo="README.md", repo_id=repo_id, repo_type="model")
+    card_bytes = io.BytesIO(build_model_card(summary, repo_id).encode("utf-8"))
+    api.upload_file(path_or_fileobj=card_bytes, path_in_repo="README.md", repo_id=repo_id, repo_type="model")
     api.upload_file(path_or_fileobj=str(result_json), path_in_repo="results.json", repo_id=repo_id, repo_type="model")
     api.upload_file(path_or_fileobj=str(checkpoint_pt), path_in_repo="checkpoint.pt", repo_id=repo_id, repo_type="model")
-    card_path.unlink(missing_ok=True)
+    meta_path = checkpoint_pt.with_suffix(".meta.json")
+    if meta_path.exists():
+        api.upload_file(path_or_fileobj=str(meta_path), path_in_repo="checkpoint.meta.json", repo_id=repo_id, repo_type="model")
 
     # Create or locate the single research collection for this project.
     collections = list(api.list_collections(owner=namespace))

@@ -84,3 +84,49 @@ def test_orbit_safe_fourier_separates_fourier_circuit_from_lookup_memorizer():
     assert diag_mr["family_power_share"] < 0.25
     assert diag_mr["family_n_eff"] > diag_f["family_n_eff"] * 2.0
     assert diag_mr["prefixes"]["k5"]["restricted_test_loss"] > diag_f["prefixes"]["k5"]["restricted_test_loss"] * 5.0
+
+
+def test_review2_early_stop_target_off_cadence_relapse_and_horizon_collapse():
+    # R7 (C5 & M6): compute_next_verified_target must track exact off-cadence crossings,
+    # reset cleanly on relapse, track recovery, return None when crossing > search_budget,
+    # and compute_stability_metrics must report matched-horizon collapse stats.
+    from fastgrok.trainer import compute_next_verified_target
+
+    # Off-cadence crossing at step 110 -> target = 10,110 (not divisible by 50!).
+    hist_off = [
+        {"step": 0, "train_acc": 0.01, "test_acc": 0.01, "train_wall_s": 0.0},
+        {"step": 110, "train_acc": 1.00, "test_acc": 0.995, "train_wall_s": 0.1},
+    ]
+    assert compute_next_verified_target(hist_off, search_budget=5000, stability_horizon=10000) == 10110
+
+    # Relapse at step 200 -> None (no active unbroken >=99% streak).
+    hist_relapse = hist_off + [{"step": 200, "train_acc": 1.00, "test_acc": 0.60, "train_wall_s": 0.2}]
+    assert compute_next_verified_target(hist_relapse, search_budget=5000, stability_horizon=10000) is None
+
+    # Recovery at step 410 -> target shifts to 10,410!
+    hist_recov = hist_relapse + [
+        {"step": 410, "train_acc": 1.00, "test_acc": 0.994, "train_wall_s": 0.4},
+        {"step": 460, "train_acc": 1.00, "test_acc": 0.999, "train_wall_s": 0.5},
+    ]
+    assert compute_next_verified_target(hist_recov, search_budget=5000, stability_horizon=10000) == 10410
+
+    # Crossing strictly after search_budget -> None (cannot satisfy t <= search_budget).
+    hist_late = [
+        {"step": 5000, "train_acc": 1.00, "test_acc": 0.50, "train_wall_s": 5.0},
+        {"step": 5050, "train_acc": 1.00, "test_acc": 0.995, "train_wall_s": 5.1},
+    ]
+    assert compute_next_verified_target(hist_late, search_budget=5000, stability_horizon=10000) is None
+
+    # Matched-horizon collapse metrics distinguish collapse inside [t_first_99, t_first_99 + H_min]
+    # from a late collapse past the matched horizon.
+    hist_mh = [
+        {"step": 0, "train_acc": 0.01, "test_acc": 0.01, "train_wall_s": 0.0},
+        {"step": 100, "train_acc": 1.00, "test_acc": 0.995, "train_wall_s": 0.1},
+        {"step": 600, "train_acc": 1.00, "test_acc": 0.998, "train_wall_s": 0.6},
+        {"step": 900, "train_acc": 1.00, "test_acc": 0.400, "train_wall_s": 0.9},
+    ]
+    st = compute_stability_metrics(hist_mh, search_budget=500, stability_horizon=500)
+    assert st["t_sustained_99"] == 100
+    assert st["horizon_collapse_count"] == 0
+    assert st["horizon_min_test_acc"] >= 0.995
+    assert st["collapse_count_after_99"] == 1

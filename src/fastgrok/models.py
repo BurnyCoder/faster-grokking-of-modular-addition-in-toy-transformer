@@ -199,8 +199,12 @@ class PowerBlock(nn.Module):
     ) -> None:
         super().__init__()
         self.spherical_residuals = spherical_residuals
-        self.ln_1 = nn.LayerNorm(d_model)
-        self.ln_2 = nn.LayerNorm(d_model)
+        if not spherical_residuals:
+            self.ln_1 = nn.LayerNorm(d_model)
+            self.ln_2 = nn.LayerNorm(d_model)
+        else:
+            self.ln_1 = None
+            self.ln_2 = None
         self.attn = CausalSelfAttention(d_model, num_heads, bias=True)
         self.mlp_in = nn.Linear(d_model, d_mlp, bias=True)
         self.mlp_out = nn.Linear(d_mlp, d_model, bias=True)
@@ -210,15 +214,17 @@ class PowerBlock(nn.Module):
         x: torch.Tensor,
         return_v: bool = False,
     ) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
-        h_norm = _unit_sphere_project(x) if self.spherical_residuals else self.ln_1(x)
-        a, v_flat = self.attn(h_norm, return_v=return_v)
+        if self.spherical_residuals:
+            h_in = _unit_sphere_project(x)
+            a, v_flat = self.attn(h_in, return_v=return_v)
+            x = _unit_sphere_project(h_in + a)
+            m = self.mlp_out(F.gelu(self.mlp_in(x)))
+            x = _unit_sphere_project(x + m)
+            return x, v_flat
+        assert self.ln_1 is not None and self.ln_2 is not None
+        a, v_flat = self.attn(self.ln_1(x), return_v=return_v)
         x = x + a
-        if self.spherical_residuals:
-            x = _unit_sphere_project(x)
-        h_mlp = _unit_sphere_project(x) if self.spherical_residuals else self.ln_2(x)
-        x = x + self.mlp_out(F.gelu(self.mlp_in(h_mlp)))
-        if self.spherical_residuals:
-            x = _unit_sphere_project(x)
+        x = x + self.mlp_out(F.gelu(self.mlp_in(self.ln_2(x))))
         return x, v_flat
 
 
@@ -257,7 +263,7 @@ class PowerTransformer(nn.Module):
                 for _ in range(cfg.num_layers)
             ]
         )
-        self.ln_f = nn.LayerNorm(cfg.d_model)
+        self.ln_f = None if cfg.spherical_residuals else nn.LayerNorm(cfg.d_model)
         self.head = nn.Linear(cfg.d_model, num_classes, bias=False)
         self.register_buffer("positions", torch.arange(seq_len, dtype=torch.long), persistent=False)
 
@@ -281,7 +287,11 @@ class PowerTransformer(nn.Module):
             h, v = layer(h, return_v=(return_aux and idx == 0))
             if idx == 0:
                 v0 = v
-        final_h = _unit_sphere_project(h[:, -1, :]) if self.cfg.spherical_residuals else self.ln_f(h[:, -1, :])
+        final_h = (
+            _unit_sphere_project(h[:, -1, :])
+            if self.ln_f is None
+            else self.ln_f(h[:, -1, :])
+        )
         if self.cfg.normalized_readout:
             h_norm = _unit_sphere_project(final_h)
             w_norm = _unit_sphere_project(self.head.weight)

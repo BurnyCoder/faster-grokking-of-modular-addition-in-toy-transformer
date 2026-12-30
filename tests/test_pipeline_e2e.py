@@ -62,7 +62,7 @@ def test_end_to_end_pipeline_and_dashboard_inference(tmp_path: Path):
     assert summary["stability"]["final_train_acc"] > 0.2
 
     # Verify FastAPI live dashboard event ingestion and interactive checkpoint inference with logs.
-    client = TestClient(create_app())
+    client = TestClient(create_app(checkpoint_root=tmp_path / "checkpoints"))
     r_ev = client.post("/api/event", json={"type": "eval", "run_id": "smoke_go_muon", "metrics": {"step": 1}})
     assert r_ev.status_code == 200
     r_inf = client.post("/api/infer", json={"checkpoint_path": summary["checkpoint_path"], "a": 7, "b": 11})
@@ -71,3 +71,149 @@ def test_end_to_end_pipeline_and_dashboard_inference(tmp_path: Path):
     assert body["ok"] is True
     assert body["ground_truth"] == (7 + 11) % 23
     assert any("Weights loaded successfully" in line for line in body["logs"])
+
+    # R10 (C10-security): Verify path traversal, outside paths, .opt.pt, and UNC paths are blocked (403).
+    for bad_path in (
+        "../results/smoke_go_muon.json",
+        str(tmp_path / "outside.pt"),
+        summary["checkpoint_path"].replace(".pt", ".opt.pt"),
+        r"\\evil-host\share\payload.pt",
+    ):
+        r_bad = client.post("/api/infer", json={"checkpoint_path": bad_path, "a": 1, "b": 2})
+        assert r_bad.status_code == 403, f"Expected 403 for {bad_path}, got {r_bad.status_code}"
+
+
+def test_review2_checkpoint_resume_parity(tmp_path: Path):
+    # R9 (C10-resume): Interrupted + resumed runs must match uninterrupted runs across
+    # Go-MUON (step_count + K-FAC), AngularMuown (step_count), and Grokfast-EMA (_grokfast_state).
+    for opt_name in ("go_muon", "angular_muown", "grokfast_ema"):
+        base_kwargs = dict(
+            stage="resume_test",
+            track="1A",
+            task=TaskConfig(name="mod_add_nanda", modulus=17, train_fraction=0.5, split_seed=101),
+            model=ModelConfig(name="nanda_1l", d_model=16, num_heads=2, num_layers=1, d_mlp=32),
+            loss=LossConfig(name="log1p_ce"),
+            optimizer=OptimizerConfig(
+                name=opt_name,  # type: ignore[arg-type]
+                lr=0.02 if opt_name != "grokfast_ema" else 1e-3,
+                aux_lr=1e-3,
+                kfac_refresh_k=3,
+                warmup_steps=5,
+            ),
+        )
+        # Uninterrupted 0..20 run.
+        cfg_full = ExperimentConfig(
+            run_id=f"full_{opt_name}",
+            **base_kwargs,
+            train=TrainConfig(
+                seed=101,
+                search_budget=10,
+                stability_horizon=10,
+                eval_every_early=10,
+                mech_eval_every=100,
+                device="cpu",
+                save_checkpoint=False,
+                log_dir=str(tmp_path / "logs"),
+                results_dir=str(tmp_path / "results"),
+                checkpoint_dir=str(tmp_path / "checkpoints"),
+            ),
+        )
+        res_full = run_experiment(cfg_full)
+
+        # Part 1: 0..10 with checkpoint.
+        cfg_p1 = ExperimentConfig(
+            run_id=f"p1_{opt_name}",
+            **base_kwargs,
+            train=TrainConfig(
+                seed=101,
+                search_budget=5,
+                stability_horizon=5,
+                eval_every_early=5,
+                mech_eval_every=100,
+                device="cpu",
+                save_checkpoint=True,
+                log_dir=str(tmp_path / "logs"),
+                results_dir=str(tmp_path / "results"),
+                checkpoint_dir=str(tmp_path / "checkpoints"),
+            ),
+        )
+        res_p1 = run_experiment(cfg_p1)
+
+        # Part 2: resume from step 10 -> 20.
+        cfg_p2 = ExperimentConfig(
+            run_id=f"p2_{opt_name}",
+            **base_kwargs,
+            train=TrainConfig(
+                seed=101,
+                search_budget=10,
+                stability_horizon=10,
+                eval_every_early=10,
+                mech_eval_every=100,
+                device="cpu",
+                save_checkpoint=False,
+                resume_from=res_p1["checkpoint_path"],
+                log_dir=str(tmp_path / "logs"),
+                results_dir=str(tmp_path / "results"),
+                checkpoint_dir=str(tmp_path / "checkpoints"),
+            ),
+        )
+        res_p2 = run_experiment(cfg_p2)
+        assert res_p2["steps_executed"] == 20
+        loss_full = res_full["eval_history"][-1]["train_loss_fp64"]
+        loss_res = res_p2["eval_history"][-1]["train_loss_fp64"]
+        assert abs(loss_full - loss_res) < 1e-5, f"Resume mismatch for {opt_name}: {loss_full} vs {loss_res}"
+
+
+def test_review2_cudagraph_end_to_end_parity(tmp_path: Path):
+    # R8 (C6): CUDAGraph execution mode must actually capture & match gpu_resident numerically on CUDA.
+    if not torch.cuda.is_available():
+        return
+    common = dict(
+        stage="cg_test",
+        track="1A",
+        task=TaskConfig(name="mod_add_nanda", modulus=23, train_fraction=0.5, split_seed=101),
+        model=ModelConfig(name="nanda_1l", d_model=32, num_heads=4, num_layers=1, d_mlp=64),
+        loss=LossConfig(name="log1p_ce"),
+        optimizer=OptimizerConfig(name="adamw", lr=3e-3, weight_decay=0.5, warmup_steps=0),
+    )
+    res_eager = run_experiment(
+        ExperimentConfig(
+            run_id="cg_ref",
+            **common,
+            train=TrainConfig(
+                seed=101,
+                search_budget=15,
+                stability_horizon=15,
+                eval_every_early=10,
+                mech_eval_every=100,
+                execution_mode="gpu_resident",
+                device="cuda",
+                save_checkpoint=False,
+                log_dir=str(tmp_path / "logs"),
+                results_dir=str(tmp_path / "results"),
+                checkpoint_dir=str(tmp_path / "checkpoints"),
+            ),
+        )
+    )
+    res_cg = run_experiment(
+        ExperimentConfig(
+            run_id="cg_graph",
+            **common,
+            train=TrainConfig(
+                seed=101,
+                search_budget=15,
+                stability_horizon=15,
+                eval_every_early=10,
+                mech_eval_every=100,
+                execution_mode="cudagraph",
+                device="cuda",
+                save_checkpoint=False,
+                log_dir=str(tmp_path / "logs"),
+                results_dir=str(tmp_path / "results"),
+                checkpoint_dir=str(tmp_path / "checkpoints"),
+            ),
+        )
+    )
+    assert res_cg["effective_execution_mode"] == "cudagraph"
+    assert abs(res_cg["eval_history"][-1]["train_loss_fp64"] - res_eager["eval_history"][-1]["train_loss_fp64"]) < 1e-4
+    assert abs(res_cg["eval_history"][-1]["test_loss_fp64"] - res_eager["eval_history"][-1]["test_loss_fp64"]) < 1e-4

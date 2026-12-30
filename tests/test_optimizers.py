@@ -149,3 +149,129 @@ def test_all_registered_optimizers_step_cleanly():
         comp_opt.cleanup()
         for p in m.parameters():
             assert torch.isfinite(p).all(), f"Non-finite weights in optimizer={name}"
+
+
+def test_review2_lion_wd_and_spectral_scaling_and_zero_grad():
+    # R1 (C1): Lion with wd=1.0, lr=1e-4 must decay by (1 - lr*wd) = 0.9999, NOT zero out weights!
+    torch.manual_seed(0)
+    m = build_model(ModelConfig(name="nanda_1l", d_model=16, num_heads=2, num_layers=1, d_mlp=32), 20, 19, 3, torch.device("cpu"))
+    w0 = m.layers[0].mlp_in.weight.detach().clone()
+    comp_opt = build_optimizer(m, OptimizerConfig(name="lion", lr=1e-4, weight_decay=1.0, warmup_steps=0))
+    for p in m.parameters():
+        p.grad = torch.zeros_like(p)
+    comp_opt.step()
+    w1 = m.layers[0].mlp_in.weight.detach()
+    assert float(w1.norm().item()) > 0.99 * float(w0.norm().item())
+    assert torch.allclose(w1, w0 * (1.0 - 1e-4), atol=1e-6)
+
+    # R2 (C2): EOMuon / NorMuon / Lean5 use shape_scaling (not sqrt(max(m,n))), Lean5 == 1.0,
+    # and exact zero-gradient step produces finite weights (no NaN in newton_schulz(0)).
+    for opt_name in ("muon", "normuon", "lean5"):
+        torch.manual_seed(1)
+        m2 = build_model(ModelConfig(name="nanda_1l", d_model=16, num_heads=2, num_layers=1, d_mlp=64), 20, 19, 3, torch.device("cpu"))
+        comp2 = build_optimizer(m2, OptimizerConfig(name=opt_name, lr=0.05, weight_decay=0.0, warmup_steps=0))
+        # Exact zero gradient step -> must remain finite and unchanged!
+        w_before = m2.layers[0].mlp_in.weight.detach().clone()
+        for p in m2.parameters():
+            p.grad = torch.zeros_like(p)
+        comp2.step()
+        assert torch.isfinite(m2.layers[0].mlp_in.weight).all()
+        assert torch.allclose(m2.layers[0].mlp_in.weight.detach(), w_before, atol=1e-6)
+
+        # Non-zero gradient step -> verify Lean5 exact scale == 1.0 and Muon/NorMuon aspect scale.
+        m2.layers[0].mlp_in.weight.grad = torch.randn_like(m2.layers[0].mlp_in.weight)
+        m2.layers[0].mlp_out.weight.grad = torch.randn_like(m2.layers[0].mlp_out.weight)
+        w_in0 = m2.layers[0].mlp_in.weight.detach().clone()  # (64, 16) -> aspect sqrt(64/16)=2.0
+        comp2.step()
+        delta_in = m2.layers[0].mlp_in.weight.detach() - w_in0
+        # For orthogonalized update U (rank 16, ||U||_F ~ sqrt(16)=4), ||lr * scale * U||_F:
+        #   lean5: scale=1.0 -> ~ 0.05 * 4 = 0.20
+        #   muon (shape_scaling = sqrt(max(1, 64/16)) = 2.0): ~ 0.05 * 2 * 4 = 0.40
+        #   (broken "spectral" sqrt(max(64,16))=8.0 would have given ~1.60!)
+        dnorm = float(delta_in.norm().item())
+        if opt_name == "lean5":
+            assert 0.12 < dnorm < 0.28, f"Lean5 step norm {dnorm} off exact 1.0 scale"
+        else:
+            assert 0.25 < dnorm < 0.55, f"{opt_name} step norm {dnorm} off shape_scaling"
+
+
+def test_review2_go_muon_active_token_hooks_and_embed_guard():
+    # R3 (C3): 3D hooks on readout-aligned blocks must slice to active token positions (n_tok == B, not 3*B),
+    # and apply_spectral_to_embed_head=True with go_muon must raise ValueError.
+    import pytest
+
+    torch.manual_seed(2)
+    m = build_model(ModelConfig(name="nanda_1l", d_model=16, num_heads=2, num_layers=1, d_mlp=32), 20, 19, 3, torch.device("cpu"))
+    with pytest.raises(ValueError):
+        build_optimizer(m, OptimizerConfig(name="go_muon", apply_spectral_to_embed_head=True))
+
+    comp = build_optimizer(m, OptimizerConfig(name="go_muon", lr=0.02, kfac_refresh_k=1, warmup_steps=0))
+    go = comp.go_muon
+    assert go is not None
+    x = torch.randint(0, 19, (10, 3))
+    y = torch.randint(0, 19, (10,))
+    comp.zero_grad()
+    comp.prepare_step()
+    loss = torch.nn.functional.cross_entropy(m(x), y)
+    loss.backward()
+    # MLP layers in Nanda 1L only receive gradient at the final token position (position 2 of 3) -> n_tok == B == 10!
+    _, n_tok_mlp = go._last_a[m.layers[0].mlp_in.weight]
+    assert n_tok_mlp == 10, f"Expected active n_tok=10 (B), got {n_tok_mlp} (inactive tokens leaked!)"
+    comp.step()
+    comp.cleanup()
+
+
+def test_review2_angular_muown_rowclip_sync_and_power_ln_preservation():
+    # R4 (C7 & C8): AngularMuown+RowClip keeps internal state["g"] synced with clipped weights,
+    # and PowerTransformer+RowClip (clip_1d=False) preserves 1D LayerNorm weights.
+    torch.manual_seed(3)
+    m = build_model(ModelConfig(name="power_2l", d_model=32, num_heads=4, num_layers=2, d_mlp=64), 22, 19, 4, torch.device("cpu"))
+    ln_norm_before = float(m.layers[0].ln_1.weight.norm().item())
+    assert ln_norm_before > 5.0  # sqrt(32) = 5.66
+
+    comp = build_optimizer(
+        m,
+        OptimizerConfig(
+            name="angular_muown",
+            lr=0.05,
+            aux_lr=1e-3,
+            row_clip_max_norm=1.0,
+            row_clip_1d=False,
+            warmup_steps=0,
+        ),
+    )
+    x = torch.randint(0, 19, (8, 4))
+    y = torch.randint(0, 19, (8,))
+    for _ in range(4):
+        comp.zero_grad()
+        loss = torch.nn.functional.cross_entropy(m(x), y)
+        loss.backward()
+        comp.step()
+
+    # LayerNorm 1D weight norm must NOT have been crushed down to 1.0!
+    assert float(m.layers[0].ln_1.weight.norm().item()) > 4.0
+    # AngularMuown internal radial state must stay synchronized with RowClip radius (~1.0), not drift!
+    am_opt = comp.optimizers[0]
+    w_mlp = m.layers[0].mlp_in.weight
+    g_state = am_opt.state[w_mlp]["g"]
+    assert float(w_mlp.norm(dim=-1).max().item()) <= 1.0 + 1e-5
+    assert float((g_state.squeeze(-1) - w_mlp.norm(dim=-1)).abs().max().item()) < 0.05
+
+
+def test_review2_egd_tiny_grad_and_polar_bfloat16():
+    # R5 (C9): EGD must whiten tiny 1e-8 gradients instead of zeroing/freezing them,
+    # and polar_factor(..., polar_dtype="bfloat16") must run cleanly without TypeError.
+    from fastgrok.vendor.egd import apply_egd_preconditioner
+
+    torch.manual_seed(4)
+    w = torch.nn.Parameter(torch.randn(32, 16))
+    w.grad = torch.randn(32, 16) * 1e-8
+    apply_egd_preconditioner([w], rank_svd=None)
+    svals = torch.linalg.svdvals(w.grad)
+    assert torch.isfinite(svals).all()
+    assert float(svals.min().item()) > 0.9 and float(svals.max().item()) < 1.1
+
+    mat = torch.randn(32, 16)
+    q_bf16 = polar_factor(mat, method="polar_express", steps=5, polar_dtype="bfloat16")
+    assert torch.isfinite(q_bf16).all()
+    assert q_bf16.shape == mat.shape
