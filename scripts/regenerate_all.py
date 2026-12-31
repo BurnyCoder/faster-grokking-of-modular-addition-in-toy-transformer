@@ -1008,11 +1008,12 @@ def build_stage4_power50_table(records: list[dict[str, Any]]) -> str:
         fin_ws = [float(v) for v in ws_vals if v is not None]
         n = len(grp_sorted)
         sb_max = max(int(x["config"]["train"]["search_budget"]) for x in grp_sorted)
+        dnf_n = sum(1 for v in ts_vals if v is None)
         ranked_ts = [int(v) if v is not None else sb_max + 1 for v in ts_vals]
         ranked_ws = [float(v) if v is not None else 1e9 for v in ws_vals]
-        med_t = float(np.median(ranked_ts))
+        med_t = float(sb_max + 1) if dnf_n * 2 >= n else float(np.median(ranked_ts))
         med_t_str = f"**{int(round(med_t)):,}**" if med_t <= sb_max else "**DNF**"
-        med_w = float(np.median(ranked_ws))
+        med_w = 1e9 if dnf_n * 2 >= n else float(np.median(ranked_ws))
         med_w_str = f"**{med_w:.2f} s**" if med_w < 1e8 else "**DNF**"
         ts_list = " / ".join(_fmt_int(v) for v in ts_vals)
         tf_list = " / ".join(_fmt_int(v) for v in tf_vals)
@@ -1125,6 +1126,9 @@ def build_readme_verdict_scorecard(records: list[dict[str, Any]]) -> str:
         ranked_t = [int(v) if v is not None else sb_max + 1 for v in ts]
         ranked_w = [float(v) if v is not None else 1e9 for v in ws]
         n = len(recs)
+        dnf_n = sum(1 for v in ts if v is None)
+        if dnf_n * 2 >= n:
+            return None, None, cols, n
         med_t = float(np.median(ranked_t))
         med_w = float(np.median(ranked_w))
         mt = int(round(med_t)) if med_t <= sb_max else None
@@ -1189,7 +1193,22 @@ def build_readme_verdict_scorecard(records: list[dict[str, Any]]) -> str:
     adamw_p = [r for r in p50 if r["config"]["optimizer"]["name"] == "adamw" and r["config"]["optimizer"]["row_clip_max_norm"] is None]
     adamw_p_dnf = sum(1 for r in adamw_p if r["stability"]["t_sustained_99"] is None)
 
-    # --- 3. Stage 4c Non-Commutative Controls: Mod-Div p=97 & Non-Abelian S_5 (H_5) ---
+    # --- 3. Stage 4b2 Power 2L p=97 (30% BS=512, partial n=2/3 paused) & 4c Non-Commutative Controls ---
+    p30 = [
+        r
+        for r in records
+        if r["stage"] == "stage4"
+        and r["config"]["task"]["name"] == "mod_add_power"
+        and abs(float(r["config"]["task"]["train_fraction"]) - 0.30) < 1e-6
+        and r["config"]["task"]["batch_size"] == 512
+        and r["track"] == "1A"
+    ]
+    cb_p30_t, cb_p30_w, cb_p30_c, cb_p30_n = _agg([r for r in p30 if r["config"]["optimizer"]["name"] == "angular_muown"])
+    ca_p30_t, ca_p30_w, ca_p30_c, ca_p30_n = _agg([r for r in p30 if r["config"]["optimizer"]["name"] == "go_muon"])
+    mu_p30_runs = sorted([r for r in p30 if r["config"]["optimizer"]["name"] == "muon"], key=lambda x: int(x["config"]["train"]["seed"]))
+    li_p30_runs = sorted([r for r in p30 if r["config"]["optimizer"]["name"] == "lion"], key=lambda x: int(x["config"]["train"]["seed"]))
+    ad_p30_runs = sorted([r for r in p30 if r["config"]["optimizer"]["name"] == "adamw"], key=lambda x: int(x["config"]["train"]["seed"]))
+
     moddiv = [r for r in records if r["stage"] == "stage4" and r["config"]["task"]["name"] == "mod_div_power"]
     s5_recs = [r for r in records if r["stage"] == "stage4" and r["config"]["task"]["name"] == "s5_power"]
 
@@ -1263,6 +1282,14 @@ def build_readme_verdict_scorecard(records: list[dict[str, Any]]) -> str:
         lines.append(
             f"| **Power 2L `p=97`** (50% `BS=512`, Wall-Clock Champion, `n={cb_p_n}`) | **Cand B `[Ours]`** (`AngularMuown` + `PE5` + `log1p`-CE, no-clip): **`{cb_p_t:,}` steps** (`~{cb_p_t//10}` ep) / **`{cb_p_w:.2f} s`** (`{cb_p_c}/{cb_p_n}` col) | **`Muon PE5` `[Prior: Jordan 2024 / Janati 2026]`**: `{mu_p_t:,}` steps / `{mu_p_w:.2f} s` (`{mu_p_c}/{mu_p_n}` col) | **`{mu_p_t/cb_p_t:.2f}×` faster** (`{570/cb_p_t:.1f}×` vs `Clip to Grok` `[Prior]` 570) | **`{mu_p_w/cb_p_w:.2f}×` faster** | **YES — Beats all prior baselines in steps & time** |"
         )
+    if cb_p30_t and cb_p30_w and mu_p30_runs:
+        mu_p30_s = " / ".join(_fmt_int(r["stability"]["t_sustained_99"]) for r in mu_p30_runs)
+        li_p30_s = " / ".join(_fmt_int(r["stability"]["t_sustained_99"]) for r in li_p30_runs)
+        ad_p30_col = sum(1 for r in ad_p30_runs if int(r["stability"]["collapse_count_after_99"]) > 0)
+        ca_p30_part = f" · **Cand A `[Ours]`**: `{_fmt_int(ca_p30_t)}` (`{ca_p30_c}/{ca_p30_n}` col)" if ca_p30_n > 0 else ""
+        lines.append(
+            f"| **Power 2L `p=97`** (30% `BS=512`, `n={cb_p30_n}/3` partial — paused) | **Cand B `[Ours]`** (`AngularMuown+PE5`): **`{cb_p30_t:,}`** (`{cb_p30_w:.2f} s`, `{cb_p30_c}/{cb_p30_n}` col){ca_p30_part} | **`Muon PE5` `[Prior]`**: `{mu_p30_s}` *(`Lion+Clip` `[Prior]`: `{li_p30_s}`; `AdamW` `[Prior]`: `{ad_p30_col}/{len(ad_p30_runs)}` col DNF)* | **Beats all on `s101`–`s102`** (`>3.2×` on `s101`, `DNF` on `s102`) | **Beats all on `s101`–`s102`** | **YES (partial `n=2/3`; `s103` paused)** |"
+        )
     if ca_md_t and cb_md_t and mu_md_t and cb_md_w and mu_md_w:
         lines.append(
             f"| **Mod-Div `p=97`** ($H_5$ Non-Commutative, `n={cb_md_n}`) | **Cand A `[Ours]`**: **`{ca_md_t:,}`** (`{ca_md_w:.2f} s`, `{ca_md_c}/{ca_md_n}` col) · **Cand B `[Ours]`**: **`{cb_md_t:,}`** (`{cb_md_w:.2f} s`, `{cb_md_c}/{cb_md_n}` col) | **`Muon PE5` `[Prior: Jordan 2024 / Janati 2026]`**: `{mu_md_t:,}` steps / `{mu_md_w:.2f} s` (`{mu_md_c}/{mu_md_n}` col) *(`AdamW` `[Prior]`: `3/3` collapsed)* | **`{mu_md_t/ca_md_t:.2f}×` (Cand A)** / **`{mu_md_t/cb_md_t:.2f}×` (Cand B)** | **`{mu_md_w/ca_md_w:.2f}×` (A)** / **`{mu_md_w/cb_md_w:.2f}×` (B)** | **YES — Generalizes to non-commutative division** |"
@@ -1284,10 +1311,226 @@ def build_readme_verdict_scorecard(records: list[dict[str, Any]]) -> str:
             f"- **Cand A `[Ours]` (`Go-MUON + PE5 + RowClip c=4.0 + log1p-CE`) on unnormalized Nanda 1L `p=113`:** median `{_fmt_int(ca_n_t)}` steps (`{_fmt_sec(ca_n_w)}`) — **trailed** plain `Muon PE5` `[Prior: Jordan 2024 / Janati 2026]` (`{_fmt_int(mu_n_t)}`), `SOAP` `[Prior: Vyas 2024]` (`{_fmt_int(soap_n_t)}`), and **Cand B `[Ours]` (`AngularMuown + PE5 + log1p-CE`, `{_fmt_int(cb_n_t)}`)** because unnormalized Nanda 1L cannot use tight `RowClip`, whereas Pre-LN Power 2L unlocks **Cand A `[Ours]` (`c=1.75`)** (`{_fmt_int(ca_p_t)}` steps).",
             "- **Track 2B (`1/16` + NormReadout, `[Prior: Hampton 2026]`) `wd > 0` collapse:** Under unit-norm cosine readout, `AngularMuown` (`wd=0.5, aux_wd=1.0`) and `AdamW (wd=1.0)` collapsed (`DNF`), while matched **`Muon PE5` `[Prior]`** hit `60 / 60 / 60` steps (`1.69 s`) and **`Unscaled C-Muon` `[Ours]`** hit `90` steps (`2.82 s`).",
             "- **Other tested prior/candidate variants that failed or trailed:** `Unscaled C-Muon` `[Ours]` was fragile on Mod-Div (`500 / DNF / DNF`); `NorMuon` `[Prior: Li 2025]` (collapsed), `MuonHyperball` `[Prior: Emerging-Optimizers]` (`DNF`), `Muon + OrthoGrad-Interface` (collapsed), Track 1B losses (`StableMax`, `Harmonic`, `R2G` trailed Track 1A `log1p`-CE on `T_s99`), and unmodified Nanda `aux_lr=4e-3` on Power 2L (collapsed until lowered to `aux_lr=1e-3`).",
-            "- **What is still unconfirmed:** Power 2L `30% BS=512` & `50%` full-batch (`Stage 4b2`), causal ablations (`Stage 5`), and the locked paired **20-seed confirmation on untouched seeds `{0..19}`** (`Stage 6`).",
+            "- **What is still unconfirmed (paused for next session):** Remaining `23/36` Stage 4b2 runs (`s103` of Power 2L `30% BS=512` + `18` Power 2L `50%` full-batch runs), Stage 5 causal ablations (`{101..105}`), and the locked paired **20-seed confirmation on untouched seeds `{0..19}`** (`Stage 6`).",
         ]
     )
     return "\n".join(lines)
+
+
+def _build_grouped_stage4_table(subset: list[dict[str, Any]], header_title: str) -> str:
+    """Build an auto-generated Origin-tagged grouped Stage 4 Markdown table for any task/track subset."""
+    if not subset:
+        return ""
+    by_label: dict[str, list[dict[str, Any]]] = {}
+    for r in subset:
+        by_label.setdefault(r["method_label"], []).append(r)
+    rows: list[tuple[tuple[float, float, float], str]] = []
+    for label, grp in by_label.items():
+        gs = sorted(grp, key=lambda x: int(x["config"]["train"]["seed"]))
+        seeds_str = "/".join(str(x["config"]["train"]["seed"]) for x in gs)
+        ts = [x["stability"]["t_sustained_99"] for x in gs]
+        tf = [x["stability"]["t_first_99"] for x in gs]
+        ws = [x["stability"]["w_sustained_99"] for x in gs]
+        col_seeds = sum(1 for x in gs if int(x["stability"]["collapse_count_after_99"]) > 0)
+        tot_cols = sum(int(x["stability"]["collapse_count_after_99"]) for x in gs)
+        n = len(gs)
+        sb = max(int(x["config"]["train"]["search_budget"]) for x in gs)
+        dnf_n = sum(1 for v in ts if v is None)
+        med_t = float(sb + 1) if dnf_n * 2 >= n else float(np.median([int(v) if v is not None else sb + 1 for v in ts]))
+        med_w = 1e9 if dnf_n * 2 >= n else float(np.median([float(v) if v is not None else 1e9 for v in ws]))
+        med_t_s = f"**{int(round(med_t)):,}**" if med_t <= sb else "**DNF**"
+        med_w_s = f"**{med_w:.2f} s**" if med_w < 1e8 else "**DNF**"
+        origin = _stage4_origin_badge(gs[0])
+        if gs[0]["config"]["model"].get("spherical_residuals", False):
+            origin = "Control (Prior: `Yildirim 2026` Rigid Spherical)"
+        elif gs[0]["config"]["optimizer"]["name"] == "random_ortho":
+            origin = "Control (`Random-Orthogonal`)"
+        row_md = (
+            f"| {origin} | {label} | `{seeds_str}` ({n}) | "
+            f"`{' / '.join(_fmt_int(v) for v in tf)}` | `{' / '.join(_fmt_int(v) for v in ts)}` | "
+            f"{med_t_s} | {med_w_s} | `{col_seeds}/{n}` ({tot_cols}) |"
+        )
+        rows.append(((med_t, float(tot_cols), med_w), row_md))
+    rows.sort(key=lambda x: x[0])
+    hdr = [
+        f"| Origin | Method ({header_title}) | Seeds (`n`) | `T_f99` | `T_s99` | Median `T_s99` | Median `W_s99` | Collapses (seeds / steps) |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+    ]
+    return "\n".join(hdr + [r[1] for r in rows])
+
+
+def plot_stage4_generalization_controls(records: list[dict[str, Any]]) -> None:
+    """Generate clean 3-panel Stage 4 figure: Track 1A cross-task generalization, Pareto frontier, & Track 2 audits."""
+    s4 = [r for r in records if r["stage"] == "stage4"]
+    if len(s4) < 80:
+        return
+    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+
+    def _med_stats(pool: list[dict[str, Any]], opt: str, lr: float | None = None, wd: float | None = None, clip: Any = "ANY", sph: bool = False):
+        grp = [
+            r
+            for r in pool
+            if r["config"]["optimizer"]["name"] == opt
+            and bool(r["config"]["model"].get("spherical_residuals", False)) == sph
+            and (lr is None or abs(float(r["config"]["optimizer"]["lr"]) - lr) < 1e-9)
+            and (wd is None or abs(float(r["config"]["optimizer"]["weight_decay"]) - wd) < 1e-9)
+            and (clip == "ANY" or r["config"]["optimizer"]["row_clip_max_norm"] == clip)
+        ]
+        by_seed = {int(r["config"]["train"]["seed"]): r for r in grp}
+        gs = [by_seed[s] for s in sorted(by_seed)]
+        if not gs:
+            return None, None, [], 0
+        sb = max(int(r["config"]["train"]["search_budget"]) for r in gs)
+        ts = [r["stability"]["t_sustained_99"] for r in gs]
+        ws = [r["stability"]["w_sustained_99"] for r in gs]
+        dnf_n = sum(1 for v in ts if v is None)
+        med_t = None if dnf_n * 2 >= len(gs) else float(np.median([int(v) if v is not None else sb + 1 for v in ts]))
+        med_w = None if dnf_n * 2 >= len(gs) else float(np.median([float(v) if v is not None else 1e9 for v in ws]))
+        return med_t, med_w, ts, sb
+
+    p50 = [r for r in s4 if r["track"] == "1A" and r["config"]["task"]["name"] == "mod_add_power" and abs(float(r["config"]["task"]["train_fraction"]) - 0.50) < 1e-6 and r["config"]["task"]["batch_size"] == 512 and abs(float(r["config"]["optimizer"]["aux_lr"]) - 1e-3) < 1e-9]
+    p50_all = [r for r in s4 if r["track"] == "1A" and r["config"]["task"]["name"] == "mod_add_power" and abs(float(r["config"]["task"]["train_fraction"]) - 0.50) < 1e-6 and r["config"]["task"]["batch_size"] == 512]
+    md = [r for r in s4 if r["config"]["task"]["name"] == "mod_div_power"]
+    s5 = [r for r in s4 if r["config"]["task"]["name"] == "s5_power" and not r["config"]["model"].get("spherical_residuals", False)]
+    t2a = [r for r in s4 if r["track"] == "2" and r["config"]["task"]["name"] == "mod_add_power"]
+    t2b = [r for r in s4 if r["track"] == "2" and r["config"]["task"]["name"] == "mod_add_nanda"]
+
+    fig, axes = plt.subplots(1, 3, figsize=(18.8, 5.7), dpi=160)
+
+    # --- Panel A: Cross-Task Generalization (3-Seed Median T_s99, Log Scale) ---
+    ax = axes[0]
+    tasks = [
+        ("Power 2L Add p=97\n(50% BS=512)", p50, p50_all, 6000),
+        ("Mod-Div p=97\n(Non-Comm, H5)", md, md, 10000),
+        ("Non-Abelian S_5\n(50% BS=960, H5)", s5, s5, 15000),
+    ]
+    methods_a = [
+        ("Cand A [Ours]: Go-MUON+PE5+Clip", "#7c3aed", "go_muon", 0.04, 0.25, 1.75),
+        ("Cand B [Ours]: AngularMuown+PE5", "#059669", "angular_muown", 0.06, 0.10, None),
+        ("Cand B #2 [Ours]: C-Muon+PE5", "#14b8a6", "c_muon", 0.03, 0.25, None),
+        ("Muon PE5 [Prior]", "#2563eb", "muon", 0.03, 0.10, None),
+        ("Lion+RowClip [Prior]", "#f59e0b", "lion", 1e-3, 0.1, "ANY"),
+    ]
+    x = np.arange(len(tasks))
+    width = 0.155
+    for m_idx, (mlbl, col, opt, lr, wd, clip) in enumerate(methods_a):
+        offset = (m_idx - 2) * width
+        for t_idx, (_, pool_s, pool_l, sb) in enumerate(tasks):
+            pool = pool_l if opt == "lion" else pool_s
+            mt, _, ts, _ = _med_stats(pool, opt, lr=lr, wd=wd, clip=clip)
+            val = mt if mt is not None else sb * 1.15
+            hatch = "///" if mt is None else None
+            alpha = 0.45 if mt is None else 0.88
+            ax.bar(
+                x[t_idx] + offset,
+                val,
+                width=width * 0.92,
+                color=col,
+                alpha=alpha,
+                edgecolor="#111827",
+                linewidth=0.7,
+                hatch=hatch,
+                label=mlbl if t_idx == 0 else None,
+            )
+            lbl_txt = f"{int(round(mt)):,}" if mt is not None else "DNF"
+            ax.text(
+                x[t_idx] + offset,
+                val * 1.10,
+                lbl_txt,
+                ha="center",
+                va="bottom",
+                fontsize=5.8,
+                rotation=90,
+                color="#111827",
+                fontweight="bold" if m_idx < 2 else "normal",
+            )
+    ax.set_yscale("log")
+    ax.set_ylim(80, 45000)
+    ax.set_xticks(x)
+    ax.set_xticklabels([t[0] for t in tasks], fontsize=7.6)
+    ax.set_ylabel("3-Seed Median Sustained Step T_s99 (log scale)")
+    ax.set_title("A. Cross-Task Track 1A Generalization (n=3; AdamW 3/3 DNF)")
+    ax.legend(fontsize=6.4, loc="upper left", framealpha=0.94)
+    ax.grid(axis="y", which="both", alpha=0.22)
+
+    # --- Panel B: Step vs Wall-Clock Pareto Frontier across Stage 4 3-Seed Tasks ---
+    ax = axes[1]
+    task_markers = [
+        ("Power 2L Add (50%)", p50, p50_all, "o"),
+        ("Mod-Div p=97", md, md, "s"),
+        ("Non-Abelian S_5", s5, s5, "^"),
+    ]
+    pareto_methods = [
+        ("Cand A [Ours]", "#7c3aed", "go_muon", 0.04, 0.25, 1.75),
+        ("Cand B [Ours]", "#059669", "angular_muown", 0.06, 0.10, None),
+        ("Muon PE5 [Prior]", "#2563eb", "muon", 0.03, 0.10, None),
+        ("Lion+Clip [Prior]", "#f59e0b", "lion", 1e-3, 0.1, "ANY"),
+    ]
+    for mlbl, col, opt, lr, wd, clip in pareto_methods:
+        pts_t, pts_w = [], []
+        for tname, pool_s, pool_l, mk in task_markers:
+            pool = pool_l if opt == "lion" else pool_s
+            mt, mw, _, _ = _med_stats(pool, opt, lr=lr, wd=wd, clip=clip)
+            if mt is not None and mw is not None:
+                pts_t.append(mt)
+                pts_w.append(mw)
+                ax.scatter(mt, mw, s=82, marker=mk, color=col, edgecolors="#111827", linewidths=0.8, zorder=5)
+        if len(pts_t) >= 2:
+            ax.plot(pts_t, pts_w, color=col, lw=1.4, alpha=0.65, label=mlbl, zorder=3)
+    for tname, _, _, mk in task_markers:
+        ax.scatter([], [], s=55, marker=mk, color="#475569", edgecolors="#111827", label=f"Task: {tname}")
+    ax.annotate("Cand A [Ours]: 160 / 190 / 400 steps\n(Step Record, 0/9 collapses)", (160, 24.0), xytext=(125, 62), fontsize=6.5, fontweight="bold", color="#5b21b6", arrowprops=dict(arrowstyle="->", color="#7c3aed", lw=0.8))
+    ax.annotate("Cand B [Ours]: 11.6s / 16.9s / 25.8s\n(Wall-Clock Champion, 0/9 col)", (260, 11.6), xytext=(1100, 11.0), fontsize=6.5, fontweight="bold", color="#065f46", arrowprops=dict(arrowstyle="->", color="#059669", lw=0.8))
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlim(110, 16000)
+    ax.set_ylim(7, 450)
+    ax.set_xlabel("3-Seed Median Sustained Step T_s99 (log)")
+    ax.set_ylabel("3-Seed Median GPU Wall-Clock W_s99 (s, log)")
+    ax.set_title("B. Step vs. Wall-Clock Frontier (Bottom-Left = Best)")
+    ax.legend(fontsize=6.2, loc="upper left", ncol=2, framealpha=0.94)
+    ax.grid(which="both", alpha=0.22)
+
+    # --- Panel C: Track 2 Matched-Init Audits (Track 2A Sphere & Track 2B 1/16+NormReadout) ---
+    ax = axes[2]
+    t2_entries = [
+        ("2B: Muon PE5 [Prior]", "#2563eb", _med_stats(t2b, "muon", lr=0.10, wd=0.50)),
+        ("2B: C-Muon PE5 [Ours]", "#14b8a6", _med_stats(t2b, "c_muon", lr=0.06, wd=0.50)),
+        ("2B: Hampton AdamW wd=0 [Prior]", "#f97316", _med_stats(t2b, "adamw", lr=1e-3, wd=0.0)),
+        ("2B: AngularMuown wd=0.5 [Ours]", "#dc2626", _med_stats(t2b, "angular_muown", lr=0.10, wd=0.50)),
+        ("2A: Cand A Go-MUON+Clip [Ours]", "#7c3aed", _med_stats(t2a, "go_muon", lr=0.04, wd=0.25, clip=1.75)),
+        ("2A: Cand B AngularMuown [Ours]", "#059669", _med_stats(t2a, "angular_muown", lr=0.06, wd=0.10)),
+        ("2A: Muon PE5 [Prior]", "#3b82f6", _med_stats(t2a, "muon", lr=0.03, wd=0.10)),
+        ("2A: Verbatim Clip2Grok [Prior]", "#f59e0b", _med_stats([r for r in t2a if "verbatim" in r["method_label"]], "lion")),
+    ]
+    y_pos = np.arange(len(t2_entries))[::-1]
+    for y, (lbl, col, (mt, mw, ts, sb)) in zip(y_pos, t2_entries):
+        is_dnf = mt is None
+        bar_val = 5800.0 if is_dnf else mt
+        ax.barh(
+            y,
+            bar_val,
+            height=0.60,
+            color=col,
+            alpha=0.40 if is_dnf else 0.86,
+            edgecolor="#111827",
+            linewidth=0.7,
+            hatch="///" if is_dnf else None,
+        )
+        txt = "DNF (col)" if "AngularMuown wd=0.5" in lbl else ("DNF (T_f99=500)" if "Verbatim" in lbl else f"{int(round(mt)):,} ({mw:.1f}s)")
+        ax.text(bar_val * 1.07, y, txt, va="center", fontsize=6.4, fontweight="bold" if "[Ours]" in lbl and not is_dnf else "normal")
+    ax.axhline(3.5, color="#475569", ls="--", lw=0.9, alpha=0.7)
+    ax.set_xscale("log")
+    ax.set_xlim(35, 22000)
+    ax.set_yticks(y_pos)
+    ax.set_yticklabels([e[0] for e in t2_entries], fontsize=6.8)
+    ax.set_xlabel("3-Seed Median T_s99 (log; 2B=Nanda 1/16+Norm, 2A=Power Sphere 1.75)")
+    ax.set_title("C. Track 2 Matched-Init Audits (Positive & Negative)")
+    ax.grid(axis="x", which="both", alpha=0.22)
+
+    fig.tight_layout()
+    fig.savefig(ASSETS_DIR / "stage4_generalization_controls.png", bbox_inches="tight")
+    plt.close(fig)
 
 
 def inject_block(md_path: Path, tag: str, content: str) -> None:
@@ -1348,6 +1591,7 @@ def main() -> None:
     plot_stage1_diagnostics(records)
     plot_stage2_comparison(records)
     plot_stage3_selection_gate(records)
+    plot_stage4_generalization_controls(records)
 
     # Inject auto-generated tables into reports/experiments/experiments.md, stage2, stage3, and README.md.
     inject_block(PROJECT_ROOT / "reports" / "experiments" / "experiments.md", "ALL_RUNS_TABLE", table_md)
@@ -1372,6 +1616,35 @@ def main() -> None:
         (GENERATED_DIR / "stage4_power50_table.md").write_text(s4_power50_table + "\n", encoding="utf-8")
         inject_block(PROJECT_ROOT / "README.md", "STAGE4_PROGRESS", s4_progress)
         inject_block(PROJECT_ROOT / "README.md", "STAGE4_POWER50_TABLE", s4_power50_table)
+        inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage4" / "experiment.md", "STAGE4_PROGRESS", s4_progress)
+        inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage4" / "experiment.md", "STAGE4_POWER50_TABLE", s4_power50_table)
+    s4_all = [r for r in records if r["stage"] == "stage4"]
+    if s4_all:
+        s4_p30_tbl = _build_grouped_stage4_table(
+            [r for r in s4_all if r["track"] == "1A" and r["config"]["task"]["name"] == "mod_add_power" and abs(float(r["config"]["task"]["train_fraction"]) - 0.30) < 1e-6],
+            "Power 2L p=97 30% BS=512, Track 1A, 10k+5k — Partial n=2/3 Paused",
+        )
+        s4_md_tbl = _build_grouped_stage4_table(
+            [r for r in s4_all if r["config"]["task"]["name"] == "mod_div_power"],
+            "Mod-Div p=97 50% BS=512, H_5 Non-Commutative Control, 10k+5k",
+        )
+        s4_s5_tbl = _build_grouped_stage4_table(
+            [r for r in s4_all if r["config"]["task"]["name"] == "s5_power"],
+            "Non-Abelian S_5 50% BS=960, H_5 Control + Track 2 Rigid Spherical, 15k+5k",
+        )
+        s4_t2_tbl = _build_grouped_stage4_table(
+            [r for r in s4_all if r["track"] == "2" and r["config"]["task"]["name"] != "s5_power"],
+            "Track 2A Sphere 1.75 (Power 2L) & Track 2B 1/16+NormReadout (Nanda 1L), 6k+5k",
+        )
+        for fname, tag, tbl in [
+            ("stage4_power30_table.md", "STAGE4_POWER30_TABLE", s4_p30_tbl),
+            ("stage4_moddiv_table.md", "STAGE4_MODDIV_TABLE", s4_md_tbl),
+            ("stage4_s5_table.md", "STAGE4_S5_TABLE", s4_s5_tbl),
+            ("stage4_track2_table.md", "STAGE4_TRACK2_TABLE", s4_t2_tbl),
+        ]:
+            if tbl:
+                (GENERATED_DIR / fname).write_text(tbl + "\n", encoding="utf-8")
+                inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage4" / "experiment.md", tag, tbl)
     s2_records = [r for r in records if r["stage"] == "stage2"]
     if s2_records:
         s2_table = build_runs_markdown_table(s2_records)
