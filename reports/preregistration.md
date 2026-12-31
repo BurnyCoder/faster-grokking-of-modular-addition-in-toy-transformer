@@ -91,3 +91,20 @@ while eliminating post-grokking collapse and generalizing to **non-commutative**
 - `RowClip` radius expanded symmetrically to $c \in \{1.25, 1.75, 2.0, 2.5, 4.0\}$ (plus `None`) for `Go-MUON`, `Muon`/`NorMuon`/`AngularMuown`/`C-Muon`, `Lion+RowClip`, and `AdamW+RowClip`.
 - Spectral matrix WD expanded symmetrically to $\lambda_{\text{mat}} \in \{0.0, 0.05, 0.1, 0.2, 0.25, 0.5\}$ and auxiliary interface AdamW expanded symmetrically to $\eta_{\text{aux}} \in \{3\times 10^{-4}, 10^{-3}, 3\times 10^{-3}, 4\times 10^{-3}\}$ and $\lambda_{\text{aux}} \in \{0.1, 0.5, 0.8, 1.0, 2.0\}$.
 - **Confirmation Integrity:** All Stage 1–3 runs using Rev. 3 expanded settings are explicitly tagged `Exploratory / Rev. 3 Grid`, frozen in Git before touching confirmation seeds `{0..19}`, and—per §5's strict Pre-/Post-Hoc rule—any winning configuration selected outside the original Rev. 2 grid will also be verified on fresh held-out confirmation seeds (`{0..19}`, strictly untouched by any Stage 1–5 run; plus `{200..219}` if post-hoc refinement occurs after Stage 6).
+
+---
+
+## 7. Pre-Confirmation Grid Amendment (Rev. 4 — Post-Adversarial-Review #5, Pre-Stage-4)
+
+**Timestamp:** 2026-12-31 (Committed **before Stage 3b closure & Stage 4 begin**, while confirmation seeds `{0..19}` remain **100% untouched** across all `results/`, `checkpoints/`, and `logs/`.)  
+**Trigger (Independent Adversarial Review #5 C2/C3/C4/M2, [`review_05_stage3.md`](reviews/review_05_stage3.md)):**
+1. Empirical inspection of `CautiousMuon` (`lr=0.06, wd=0.50`) revealed that `c_scale = 1 / mask.mean() ≈ 1.66×–1.98×` inflates effective Frobenius step norm by `1.38×–1.43×` (equivalent to `Muon` at `lr ≈ 0.085–0.12` and relative `wd ≈ 0.35`), requiring symmetric higher-LR screening of plain `Muon` and `AngularMuown`.
+2. Monotonic improvement of `SOAP` through `wd=3.0`, instability of `AdamW (lr=3e-3, wd=3.0)` on `s102/s103`, and untested `AngularMuown (wd=0.50)` / `C-Muon (wd=0.50) + RowClip` (`s102/s103`) required symmetric grid expansion before locking Candidate B or the fastest single baseline.
+3. Discovery of the Track 1B `Harmonic Loss` dot-product evaluation bug (C3) required fixing `predict_logits` to Euclidean `argmin_c ||w_c - h||_2` and re-running the corrupted `S3-02` Harmonic cells.
+
+**Symmetric Rev. 4 Grid Additions Applied Equally Across Families on Screening Seeds `{101, 102, 103}`:**
+- `Muon` / `AngularMuown` / `C-Muon`: $\eta_{\text{mat}} \in \{3\times 10^{-3}, 10^{-2}, 3\times 10^{-2}, 4\times 10^{-2}, 6\times 10^{-2}, 8\times 10^{-2}, 10^{-1}, 1.2\times 10^{-1}\}$, $\lambda_{\text{mat}} \in \{0.0, 0.05, 0.1, 0.2, 0.25, 0.35, 0.5\}$.
+- `Go-MUON`: $\eta_{\text{mat}} \in \{10^{-2}, 3\times 10^{-2}, 4\times 10^{-2}, 6\times 10^{-2}, 8\times 10^{-2}, 1.6\times 10^{-1}\}$, $\lambda_{\text{mat}} \in \{0.0, 0.05, 0.1, 0.2, 0.25, 0.5\}$.
+- `AdamW` / `AdamW+RowClip` / `SOAP` / `EGD-RSVD` / `Lion+RowClip` / `Grokfast-EMA`: $\eta \in \{3\times 10^{-4}, 10^{-3}, 2\times 10^{-3}, 3\times 10^{-3}, 6\times 10^{-3}\}$, $\lambda \in \{0.0, 0.1, 0.5, 1.0, 2.0, 3.0, 5.0\}$; `OrthoGrad+SGD` $\eta \in \{3\times 10^{-2}, 10^{-1}\}$.
+- **Candidate B `RowClip` Pruning Rule:** Under $H_6$, `RowClip` (`c = None` vs `c = 4.0`) is selected deterministically on 3-seed `{101, 102, 103}` median `T_s99` for Nanda 1L, independently re-screened on Power 2L in Stage 4 (where Pre-LN admits smaller $c \in \{1.5, 1.75, 2.0\}$), and causally ablated across $N=5$ seeds `{101..105}` in Stage 5 alongside Frobenius-matched and unrescaled `C-Muon` controls.
+- **Confirmation Integrity:** All Stage 1–3b runs remain strictly confined to screening seeds `{101, 102, 103}`; every locked configuration is frozen in Git prior to touching `{0..19}`.

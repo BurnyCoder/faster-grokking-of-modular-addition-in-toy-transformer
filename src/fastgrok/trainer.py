@@ -28,9 +28,9 @@ import psutil
 import torch
 import torch.nn as nn
 
-from fastgrok.config import HAS_WINDOWS_CL, ExperimentConfig
+from fastgrok.config import HAS_WINDOWS_CL, ExperimentConfig, LossConfig
 from fastgrok.data import DatasetBundle
-from fastgrok.losses import compute_loss, float64_cross_entropy
+from fastgrok.losses import compute_loss, float64_cross_entropy, harmonic_logits, predict_logits
 from fastgrok.metrics import (
     compute_ce_zero_sum_error,
     compute_fourier_diagnostics,
@@ -97,13 +97,14 @@ def sample_predictions(
     model: nn.Module,
     dataset: DatasetBundle,
     num_samples: int = 8,
+    loss_cfg: Optional[LossConfig] = None,
 ) -> list[dict[str, Any]]:
     was_train = model.training
     model.eval()
     n = min(num_samples, len(dataset.test_inputs))
     x = dataset.test_inputs[:n]
     y = dataset.test_targets[:n]
-    logits = model(x)
+    logits = predict_logits(model, x, loss_cfg=loss_cfg)
     probs = torch.softmax(logits.to(torch.float64), dim=-1)
     top_p, top_idx = torch.topk(probs, k=min(3, probs.shape[-1]), dim=-1)
 
@@ -303,7 +304,7 @@ def run_training_loop(
         for i in range(0, n_train, 2048):
             xb = dataset.train_inputs[i : i + 2048]
             yb = dataset.train_targets[i : i + 2048]
-            lg = model(xb)
+            lg = predict_logits(model, xb, loss_cfg=cfg.loss)
             tr_corr += int((lg.argmax(dim=-1) == yb).sum().item())
             tr_loss_sum += float(float64_cross_entropy(lg, yb).item()) * len(yb)
         te_corr, te_loss_sum = 0, 0.0
@@ -311,7 +312,7 @@ def run_training_loop(
         for i in range(0, n_test, 2048):
             xb = dataset.test_inputs[i : i + 2048]
             yb = dataset.test_targets[i : i + 2048]
-            lg = model(xb)
+            lg = predict_logits(model, xb, loss_cfg=cfg.loss)
             te_corr += int((lg.argmax(dim=-1) == yb).sum().item())
             te_loss_sum += float(float64_cross_entropy(lg, yb).item()) * len(yb)
         model.train()
@@ -338,7 +339,7 @@ def run_training_loop(
                 "run_id": cfg.run_id,
                 "method": cfg.method_label,
                 "metrics": r0,
-                "samples": sample_predictions(model, dataset, num_samples=6),
+                "samples": sample_predictions(model, dataset, num_samples=6, loss_cfg=cfg.loss),
                 "hardware": _hardware_snapshot(device),
             },
         )
@@ -480,11 +481,21 @@ def run_training_loop(
             comp_opt.step()
             if effective_mode == "eager_reference":
                 _ = loss.item()
-                _ = (logits.argmax(dim=-1) == by).float().mean().item()
+                pred_lg = (
+                    harmonic_logits(aux.final_hidden.detach(), readout_w.detach(), exponent=cfg.loss.harmonic_exponent)
+                    if (cfg.loss.name == "harmonic" and need_aux and readout_w is not None)
+                    else logits.detach()
+                )
+                _ = (pred_lg.argmax(dim=-1) == by).float().mean().item()
             elif memorized and is_full_batch:
-                # Zero-sync GPU latch flagging any single-step post-memorization train dip.
+                # Zero-sync GPU latch flagging any single-step post-memorization train dip (loss-consistent; Review #5 C3).
                 with torch.no_grad():
-                    drop_latch |= (logits.detach().argmax(dim=-1) == by).float().mean() < cfg.train.train_drop_trigger_acc
+                    pred_lg = (
+                        harmonic_logits(aux.final_hidden.detach(), readout_w.detach(), exponent=cfg.loss.harmonic_exponent)
+                        if (cfg.loss.name == "harmonic" and need_aux and readout_w is not None)
+                        else logits.detach()
+                    )
+                    drop_latch |= (pred_lg.argmax(dim=-1) == by).float().mean() < cfg.train.train_drop_trigger_acc
 
         do_cadence = _should_eval(step, cfg, early_stop_target)
         # Review #3 M5: after crossing >=99% on full-batch gpu_resident runs, check drop_latch
@@ -547,16 +558,16 @@ def run_training_loop(
                             "run_id": cfg.run_id,
                             "method": cfg.method_label,
                             "metrics": rec,
-                            "samples": sample_predictions(model, dataset, num_samples=6),
+                            "samples": sample_predictions(model, dataset, num_samples=6, loss_cfg=cfg.loss),
                             "hardware": _hardware_snapshot(device),
                         },
                     )
 
             if is_mech_step:
                 geom = raw_geom_before_step if raw_geom_before_step is not None else compute_geometry_diagnostics(model)
-                fourier = compute_fourier_diagnostics(model, dataset)
+                fourier = compute_fourier_diagnostics(model, dataset, loss_cfg=cfg.loss)
                 with torch.no_grad():
-                    tr_lg = model(dataset.train_inputs[: min(1024, n_train)])
+                    tr_lg = predict_logits(model, dataset.train_inputs[: min(1024, n_train)], loss_cfg=cfg.loss)
                 ce_err = compute_ce_zero_sum_error(tr_lg, dataset.train_targets[: min(1024, n_train)])
                 mech_rec = {"step": step, **geom, **ce_err, **{k: v for k, v in fourier.items() if k != "embed_spectrum"}}
                 mech_history.append(mech_rec)
@@ -598,8 +609,8 @@ def run_training_loop(
     # Review #3 Minor #5: reuse pre-step unmutated nlm_grad_weight_cos from final mech_history entry if aligned.
     if mech_history and int(mech_history[-1].get("step", -1)) == actual_steps_executed:
         final_geom["nlm_grad_weight_cos"] = float(mech_history[-1]["nlm_grad_weight_cos"])
-    final_fourier = compute_fourier_diagnostics(model, dataset)
-    final_samples = sample_predictions(model, dataset, num_samples=12)
+    final_fourier = compute_fourier_diagnostics(model, dataset, loss_cfg=cfg.loss)
+    final_samples = sample_predictions(model, dataset, num_samples=12, loss_cfg=cfg.loss)
     stability = compute_stability_metrics(eval_history, cfg.train.search_budget, cfg.train.stability_horizon)
     ms_per_step = 1000.0 * train_wall_s / max(actual_steps_executed - start_step, 1)
     flops_per_step = estimate_step_flops(cfg.model, dataset.seq_len, dataset.num_classes, batch_size, cfg.optimizer)

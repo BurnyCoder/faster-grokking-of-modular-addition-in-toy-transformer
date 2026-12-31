@@ -1740,6 +1740,293 @@ def build_stage3_3seed_configs(dashboard_url: str | None = None) -> list[Experim
     return cfgs
 
 
+def build_stage3b_closure_configs(dashboard_url: str | None = None) -> list[ExperimentConfig]:
+    """Stage 3b (`S3-04`): Review #5 C2/C3/C4/M1/M2 symmetric confound & baseline closure on {101, 102, 103}."""
+    cfgs: list[ExperimentConfig] = []
+
+    # --- C4: Stable interior Goldilocks AdamW & AdamW+RowClip (12 ms/step, fastest first) ---
+    for s in (101, 102, 103):
+        cfgs.append(
+            _make_nanda_screen(
+                f"S3-04_base_adamw_lr3e-3_wd2.0_s{s}",
+                "stage3",
+                "1A",
+                "AdamW (lr=3e-3, wd=2.0) + log1p-CE",
+                OptimizerConfig(name="adamw", lr=3e-3, weight_decay=2.0, beta1=0.9, beta2=0.98),
+                seed=s,
+                notes="Review #5 C4: interior Goldilocks AdamW (wd=2.0) avoiding wd=3.0 slingshot cliff.",
+                dashboard_url=dashboard_url,
+            )
+        )
+        cfgs.append(
+            _make_nanda_screen(
+                f"S3-04_base_adamw_rowclip_c4_lr3e-3_wd2.0_s{s}",
+                "stage3",
+                "1A",
+                "AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0, init=None) + log1p-CE",
+                OptimizerConfig(name="adamw", lr=3e-3, weight_decay=2.0, beta1=0.9, beta2=0.98, row_clip_max_norm=4.0),
+                seed=s,
+                notes="Review #5 C4: interior Goldilocks AdamW + RowClip (wd=2.0).",
+                dashboard_url=dashboard_url,
+            )
+        )
+    for s in (101, 102):
+        cfgs.append(
+            _make_nanda_screen(
+                f"S3-04_base_adamw_lr2e-3_wd3.0_s{s}",
+                "stage3",
+                "1A",
+                "AdamW (lr=2e-3, wd=3.0) + log1p-CE",
+                OptimizerConfig(name="adamw", lr=2e-3, weight_decay=3.0, beta1=0.9, beta2=0.98),
+                seed=s,
+                notes="Review #5 C4: lower-LR Goldilocks AdamW (lr=2e-3, wd=3.0).",
+                dashboard_url=dashboard_url,
+            )
+        )
+
+    # --- C3: Re-run Track 1B Harmonic Loss with FIXED Euclidean argmin evaluator (seed=101) ---
+    cmuon_clip_opt = OptimizerConfig(
+        name="c_muon",
+        lr=0.06,
+        aux_lr=4e-3,
+        weight_decay=0.25,
+        aux_weight_decay=0.8,
+        momentum=0.95,
+        polar_method="polar_express",
+        polar_steps=5,
+        row_clip_max_norm=4.0,
+    )
+    cfgs.extend(
+        [
+            _make_nanda_screen(
+                "S3-02_track1b_cmuon_harmonic_n1_s101",
+                "stage3",
+                "1B",
+                "Track 1B: Unscaled C-Muon (PE5) + RowClip + Harmonic (n=1, Euclidean eval)",
+                cmuon_clip_opt,
+                loss=LossConfig(name="harmonic", harmonic_exponent=1.0),
+                seed=101,
+                save_checkpoint=True,
+                notes="Review #5 C3 fixed re-run: true Euclidean argmin evaluation of Harmonic (n=1).",
+                dashboard_url=dashboard_url,
+            ),
+            _make_nanda_screen(
+                "S3-02_track1b_cmuon_harmonic_n2_s101",
+                "stage3",
+                "1B",
+                "Track 1B: Unscaled C-Muon (PE5) + RowClip + Harmonic (n=2, Euclidean eval)",
+                cmuon_clip_opt,
+                loss=LossConfig(name="harmonic", harmonic_exponent=2.0),
+                seed=101,
+                save_checkpoint=True,
+                notes="Review #5 C3 fixed re-run: true Euclidean argmin evaluation of Harmonic (n=2).",
+                dashboard_url=dashboard_url,
+            ),
+        ]
+    )
+
+    # --- C2: Effective-LR & relative-WD matched Muon (PE5) controls ---
+    for lr_val, wd_val, awd_val, tag in [
+        (0.08, 0.25, 0.8, "lr0.08_wd0.25"),
+        (0.10, 0.35, 1.0, "lr0.10_wd0.35"),
+        (0.10, 0.50, 1.0, "lr0.10_wd0.50"),
+        (0.12, 0.50, 1.0, "lr0.12_wd0.50"),
+    ]:
+        cfgs.append(
+            _make_nanda_screen(
+                f"S3-04_ctrl_muon_pe5_{tag}_noclip_s101",
+                "stage3",
+                "1A",
+                f"Muon (PE5, lr={lr_val}, wd={wd_val}, no-clip) + log1p-CE",
+                OptimizerConfig(
+                    name="muon",
+                    lr=lr_val,
+                    aux_lr=4e-3,
+                    weight_decay=wd_val,
+                    aux_weight_decay=awd_val,
+                    momentum=0.95,
+                    polar_method="polar_express",
+                    polar_steps=5,
+                ),
+                seed=101,
+                save_checkpoint=(tag == "lr0.10_wd0.35"),
+                notes="Review #5 C2: effective-LR/relative-WD matched Muon control vs C-Muon c_scale (~1.4x-1.7x).",
+                dashboard_url=dashboard_url,
+            )
+        )
+    for s in (102, 103):
+        cfgs.append(
+            _make_nanda_screen(
+                f"S3-04_base_muon_pe5_lr0.06_wd0.50_noclip_s{s}",
+                "stage3",
+                "1A",
+                "Muon (PE5, lr=0.06, wd=0.50, no-clip) + log1p-CE",
+                OptimizerConfig(
+                    name="muon",
+                    lr=0.06,
+                    aux_lr=4e-3,
+                    weight_decay=0.50,
+                    aux_weight_decay=1.0,
+                    momentum=0.95,
+                    polar_method="polar_express",
+                    polar_steps=5,
+                ),
+                seed=s,
+                notes="Review #5 C2: exact 3-seed hyperparameter-matched Muon pair for C-Muon (lr=0.06, wd=0.50).",
+                dashboard_url=dashboard_url,
+            )
+        )
+
+    # --- M2: Symmetric 3-seed C-Muon (lr=0.06, wd=0.50) + RowClip (c=4.0) completion ---
+    for s in (102, 103):
+        cfgs.append(
+            _make_nanda_screen(
+                f"S3-04_candB_cmuon_pe5_lr0.06_wd0.50_clip4_s{s}",
+                "stage3",
+                "1A",
+                "CandB-Pool: Unscaled C-Muon (PE5, lr=0.06, wd=0.50) + RowClip (c=4.0) + log1p-CE",
+                OptimizerConfig(
+                    name="c_muon",
+                    lr=0.06,
+                    aux_lr=4e-3,
+                    weight_decay=0.50,
+                    aux_weight_decay=1.0,
+                    momentum=0.95,
+                    polar_method="polar_express",
+                    polar_steps=5,
+                    row_clip_max_norm=4.0,
+                ),
+                seed=s,
+                notes="Review #5 M2: completes 3-seed paired RowClip (c=4.0) comparison at C-Muon wd=0.50.",
+                dashboard_url=dashboard_url,
+            )
+        )
+
+    # --- C4: Symmetric AngularMuown (wd=0.50 across {101, 102, 103} + lr=0.10 check) ---
+    for s in (101, 102, 103):
+        cfgs.append(
+            _make_nanda_screen(
+                f"S3-04_candB_angmuown_pe5_lr0.06_wd0.50_noclip_s{s}",
+                "stage3",
+                "1A",
+                "CandB-Pool: AngularMuown (PE5, lr=0.06, wd=0.50, c_ang=2e-3) + log1p-CE",
+                OptimizerConfig(
+                    name="angular_muown",
+                    lr=0.06,
+                    aux_lr=4e-3,
+                    weight_decay=0.50,
+                    aux_weight_decay=1.0,
+                    momentum=0.95,
+                    angular_c=0.002,
+                    angular_p=1.0,
+                    angular_warmup=200,
+                    polar_method="polar_express",
+                    polar_steps=5,
+                ),
+                seed=s,
+                save_checkpoint=(s == 101),
+                notes="Review #5 C4: exact symmetric wd=0.50, aux_wd=1.0 match for AngularMuown vs C-Muon.",
+                dashboard_url=dashboard_url,
+            )
+        )
+    cfgs.append(
+        _make_nanda_screen(
+            "S3-04_candB_angmuown_pe5_lr0.10_wd0.35_noclip_s101",
+            "stage3",
+            "1A",
+            "CandB-Pool: AngularMuown (PE5, lr=0.10, wd=0.35, c_ang=2e-3) + log1p-CE",
+            OptimizerConfig(
+                name="angular_muown",
+                lr=0.10,
+                aux_lr=4e-3,
+                weight_decay=0.35,
+                aux_weight_decay=1.0,
+                momentum=0.95,
+                angular_c=0.002,
+                angular_p=1.0,
+                angular_warmup=200,
+                polar_method="polar_express",
+                polar_steps=5,
+            ),
+            seed=101,
+            notes="Review #5 C2/C4: effective-LR matched AngularMuown check at lr=0.10, wd=0.35.",
+            dashboard_url=dashboard_url,
+        )
+    )
+
+    # --- C4: SOAP upper WD & LR boundary checks ---
+    cfgs.extend(
+        [
+            _make_nanda_screen(
+                "S3-04_base_soap_lr3e-3_wd5.0_s101",
+                "stage3",
+                "1A",
+                "SOAP (lr=3e-3, wd=5.0, aux_wd=5.0) + log1p-CE",
+                OptimizerConfig(
+                    name="soap",
+                    lr=3e-3,
+                    aux_lr=3e-3,
+                    weight_decay=5.0,
+                    aux_weight_decay=5.0,
+                    beta1=0.9,
+                    beta2=0.98,
+                ),
+                seed=101,
+                notes="Review #5 C4: upper WD=5.0 boundary check for Goldilocks SOAP.",
+                dashboard_url=dashboard_url,
+            ),
+            _make_nanda_screen(
+                "S3-04_base_soap_lr6e-3_wd3.0_s101",
+                "stage3",
+                "1A",
+                "SOAP (lr=6e-3, wd=3.0, aux_wd=3.0) + log1p-CE",
+                OptimizerConfig(
+                    name="soap",
+                    lr=6e-3,
+                    aux_lr=6e-3,
+                    weight_decay=3.0,
+                    aux_weight_decay=3.0,
+                    beta1=0.9,
+                    beta2=0.98,
+                ),
+                seed=101,
+                save_checkpoint=True,
+                notes="Review #5 C4: higher-LR (6e-3) boundary check for Goldilocks SOAP.",
+                dashboard_url=dashboard_url,
+            ),
+        ]
+    )
+
+    # --- M1: Exact paired Go-MUON SVD (lr=0.08, wd=0.25, no-clip) + log1p-CE centered-DFT control ---
+    cfgs.append(
+        _make_nanda_screen(
+            "S3-04_diag_go_muon_svd_log1p_centered_s101",
+            "stage3",
+            "control",
+            "Control: Go-MUON (Exact SVD, no-clip) + log1p-CE (centered DFT)",
+            OptimizerConfig(
+                name="go_muon",
+                lr=0.08,
+                aux_lr=4e-3,
+                weight_decay=0.25,
+                aux_weight_decay=0.8,
+                momentum=0.8,
+                kfac_refresh_k=4,
+                polar_method="svd",
+                row_clip_max_norm=None,
+            ),
+            loss=LossConfig(name="log1p_ce"),
+            seed=101,
+            search_budget=5_000,
+            stability_horizon=5_000,
+            mech_eval_every=500,
+            notes="Review #5 M1: exact hyperparameter-paired log1p-CE centered-DFT control vs stock_ce Panel C.",
+            dashboard_url=dashboard_url,
+        )
+    )
+    return cfgs
+
+
 STAGE_REGISTRY: dict[str, Callable[[str | None], list[ExperimentConfig]]] = {
     "stage1": build_stage1_configs,
     "stage2a": build_stage2a_configs,
@@ -1749,6 +2036,7 @@ STAGE_REGISTRY: dict[str, Callable[[str | None], list[ExperimentConfig]]] = {
     "stage3_baselines": build_stage3_baselines_configs,
     "stage3_track1b": build_stage3_track1b_configs,
     "stage3_3seed": build_stage3_3seed_configs,
+    "stage3b_closure": build_stage3b_closure_configs,
 }
 
 

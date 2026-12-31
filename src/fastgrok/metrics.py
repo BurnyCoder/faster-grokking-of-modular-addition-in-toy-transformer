@@ -27,9 +27,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from fastgrok.config import ModelConfig, OptimizerConfig
+from fastgrok.config import LossConfig, ModelConfig, OptimizerConfig
 from fastgrok.data import DatasetBundle
-from fastgrok.losses import float64_cross_entropy
+from fastgrok.losses import float64_cross_entropy, predict_logits
 
 
 def compute_stability_metrics(
@@ -186,6 +186,7 @@ def compute_fourier_diagnostics(
     model: nn.Module,
     dataset: DatasetBundle,
     prefix_ks: tuple[int, ...] = (5, 10, 20),
+    loss_cfg: Optional[LossConfig] = None,
 ) -> dict[str, Any]:
     """Compute orbit-average-safe 2D DFT progress measures on modular addition/subtraction.
 
@@ -207,11 +208,11 @@ def compute_fourier_diagnostics(
     model_was_training = model.training
     model.eval()
 
-    # Evaluate full p x p grid in chunks to keep VRAM bounded.
+    # Evaluate full p x p grid in chunks using loss-consistent decision logits (Review #5 C3).
     chunks = []
     bs = 2048
     for i in range(0, len(dataset.all_inputs), bs):
-        out = model(dataset.all_inputs[i : i + bs])
+        out = predict_logits(model, dataset.all_inputs[i : i + bs], loss_cfg=loss_cfg)
         chunks.append(out[:, :p].to(torch.float64))
     logits_full = torch.cat(chunks, dim=0)  # (p^2, p)
     logits_grid = logits_full.view(p, p, p)  # (a, b, c)
