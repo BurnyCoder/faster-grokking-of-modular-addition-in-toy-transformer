@@ -1,6 +1,6 @@
 # Master Research Learnings Log (`reports/experiments/learnings.md`)
 
-**Last Updated:** 2026-12-30
+**Last Updated:** 2026-12-31
 
 ---
 
@@ -32,3 +32,10 @@ See [`stage2/learnings.md`](stage2/learnings.md) for complete details:
 2. **Causal Proof of $H_2$ & Common-Mode Drift Metric Upgrade:** On `Muon`, `log1p`-CE cured `172` collapsed eval steps (`12` episodes; `12.52%` trough, `99.37%` `float64` linear probe) down to `0`. On `Go-MUON (Exact SVD)`, `stock fp32 CE` held `T_s99=510` over 5k steps while uncentered `(k,k)` share fell `10×` (`52.4% → 5.1%`), consistent with common-mode logit drift (now directly measured via class-centered Fourier diagnostics in `metrics.py`).
 3. **Universal Circuit Dichotomy:** `AdamW`/`Lion`/`SOAP`/`GradNorm` (`n=9`) formed sparse circuits (`K_95=2–3`, `N_eff=1.39–4.68`, `83.6%–99.9%` `(k,k)` share) vs. `log1p`/`fp64`-CE polar-orthogonalized `Muon`/`Lean5`/`Go-MUON` (`n=7`) forming dense all-frequency ensembles (`N_eff=47.0–55.8`, `50.4%–63.9%` share; `stock_ce` exceptions: `Muon+stock` `N_eff=32.0`, `Go-MUON+stock` `fam=6.1%`).
 4. **Preliminary `H_3a` Per-Step Latency Speedup:** Polar Express-5 ran `1.67×` faster/step than exact SVD (`50.17` vs `83.84 ms/step`, `W_s95` `1.43×` faster), while lagging `+16.7%` on `T_f99` (`W_s99=DNF` for both; formal $N=5$ test deferred to Stage 5).
+
+## 5. Learnings from Stage 3 Screening Pool, Fair Baselines & Review #5 Closure (`101` Runs Across `{101, 102, 103}`)
+See [`stage3/learnings.md`](stage3/learnings.md) and [`review_05_stage3.md`](../reviews/review_05_stage3.md) for complete details:
+1. **`AngularMuown (PE5, lr=0.10, wd=0.50)` Champion Breakthrough (`450` Median Steps / `14.29 s`):** Review #5 C4 led us to screen `AngularMuown` symmetrically at `wd=0.50` and `lr=0.10`, hitting **`T_s99 = 460 / 450 / 400`** (`median 450`, `W_s99 = 14.29 s`, `0/3` collapses, `T_f99 == T_s99`) — **`2.64×` faster in steps and `2.24×` faster in wall-clock** than identical-hyperparameter `Muon PE5 (lr=0.10, wd=0.50)` (`1,190` / `31.99 s`), with zero `c_scale` step-size confound. Runner-up `Unscaled C-Muon (lr=0.06, wd=0.50)` (`median 600` / `18.07 s`) also cleared Review #5 C2's effective-LR check (`1.98×` faster than `Muon lr=0.10`).
+2. **Sparsity-Breaking Mechanisms Within Polar Optimizers:** Plain `Muon` (`N_eff = 23.8–56.0`) and `Go-MUON` (`54.4–55.2`) form dense ensembles, whereas `AngularMuown` (`N_eff = 1.25–4.70`, Locked Cand B `2.11–3.04`, `cfam = 98.8%–99.98%`, `cmode = 0.001%`) and `C-Muon` (`N_eff = 5.01–8.41`, benign `cmode = 1.69%–2.65%`) break symmetry into ultra-clean sparse circuits.
+3. **Exact Paired Common-Mode Softmax Collapse Proof & Fixed Harmonic Eval:** Hyperparameter-paired `Go-MUON SVD (lr=0.08, no-clip)` proved **`91.8%` peak common-mode drift** under `stock fp32 CE` vs. **`0.014%` final (`0.331%` max)** under `log1p`-CE (`>6,000×` reduction). Fixing Review #5 C3's Euclidean `argmin` evaluation revealed `C-Muon + Harmonic (n=2)` hits `T_tr99=320, T_f99=430` (only `110` steps of grokking delay, `5` late dips, `T_s99=DNF`).
+4. **Fair Baselines & Parity:** `AdamW + RowClip (wd=2.0)` cured no-clip `AdamW (wd=2.0)`'s `2/3` collapses to **`0/3` collapses (`median 2,800` / `36.03 s`)**; `Muon (lr=0.10, wd=0.50)` (`1,190` / `31.99 s`) and `SOAP (lr=3e-3, wd=3.0)` (`1,200` / `65.88 s`) tied as fastest single baselines (`0/3` collapses); and `log1p`-CE matched exact `fp64`-CE identically on 3-seed median (`2,200` vs. `2,200`).

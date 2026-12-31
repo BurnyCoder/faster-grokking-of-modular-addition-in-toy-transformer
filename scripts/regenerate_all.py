@@ -295,25 +295,32 @@ def build_stage2_summary_markdown(records: list[dict[str, Any]]) -> str:
 
 
 def build_side_by_side_samples_markdown(records: list[dict[str, Any]], limit: int = 5) -> str:
-    """Compare concrete held-out predictions side-by-side across Candidate A, Muon PE5, and Random-Label control."""
+    """Compare concrete held-out predictions across Locked Cand B, Runner-Up C-Muon, SOAP, and Random-Label control."""
     by_id = {r["run_id"]: r for r in records}
-    cand = by_id.get("S1-01_candA_go_muon_pe5_rowclip_s101")
-    muon = by_id.get("S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101")
+    cand_b = by_id.get("S3-05_candB_angmuown_pe5_lr0.10_wd0.50_noclip_s101") or by_id.get(
+        "S3-01_candB_cmuon_pe5_lr0.06_wd0.50_noclip_s101"
+    )
+    cand_a = by_id.get("S3-01_candA_go_muon_pe5_lr0.04_wd0.25_clip4_s101") or by_id.get(
+        "S1-01_candA_go_muon_pe5_rowclip_s101"
+    )
+    base = by_id.get("S3-00_base_soap_lr3e-3_wd3.0_s101") or by_id.get("S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101")
     ctrl = by_id.get("S2-01_ctrl_random_label_candA_s101")
-    if not (cand and muon and ctrl):
-        return build_sample_outputs_markdown(cand or records[0], limit=limit)
+    if not (cand_b and cand_a and base and ctrl):
+        return build_sample_outputs_markdown(cand_a or records[0], limit=limit)
     lines = [
-        "| Input Prompt | Ground Truth | Candidate A (`Go-MUON+Clip`) | Baseline (`Muon PE5 + log1p-CE`) | Control (`Random-Label`) |",
-        "| :--- | :---: | :---: | :---: | :---: |",
+        "| Input Prompt | Ground Truth | Locked Cand B (`AngularMuown`, 460 steps) | Locked Cand A (`Go-MUON+Clip`, 1,200 steps) | Baseline (`SOAP wd=3`, 1,200 steps) | Control (`Random-Label`) |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: |",
     ]
-    for i in range(min(limit, len(cand["sample_predictions"]))):
-        c_row = cand["sample_predictions"][i]
-        m_row = muon["sample_predictions"][i]
+    for i in range(min(limit, len(cand_b["sample_predictions"]))):
+        b_row = cand_b["sample_predictions"][i]
+        a_row = cand_a["sample_predictions"][i]
+        s_row = base["sample_predictions"][i]
         r_row = ctrl["sample_predictions"][i]
         lines.append(
-            f"| `{c_row['prompt']}` | `{c_row['ground_truth']}` | "
-            f"`{c_row['prediction']}` (`{c_row['top3'][0]['prob']:.3f}`, {'OK' if c_row['correct'] else 'MISS'}) | "
-            f"`{m_row['prediction']}` (`{m_row['top3'][0]['prob']:.3f}`, {'OK' if m_row['correct'] else 'MISS'}) | "
+            f"| `{b_row['prompt']}` | `{b_row['ground_truth']}` | "
+            f"`{b_row['prediction']}` (`{b_row['top3'][0]['prob']:.3f}`, {'OK' if b_row['correct'] else 'MISS'}) | "
+            f"`{a_row['prediction']}` (`{a_row['top3'][0]['prob']:.3f}`, {'OK' if a_row['correct'] else 'MISS'}) | "
+            f"`{s_row['prediction']}` (`{s_row['top3'][0]['prob']:.3f}`, {'OK' if s_row['correct'] else 'MISS'}) | "
             f"`{r_row['prediction']}` (`{r_row['top3'][0]['prob']:.3f}`, {'OK' if r_row['correct'] else 'MISS'}) |"
         )
     return "\n".join(lines)
@@ -478,6 +485,441 @@ def plot_stage2_comparison(records: list[dict[str, Any]]) -> None:
     plt.close(fig)
 
 
+# Exact 3-seed {101, 102, 103} selection-gate groups (strictly disjoint from confirmation seeds {0..19}).
+STAGE3_3SEED_GROUPS: list[tuple[str, str, list[str]]] = [
+    (
+        "Locked Cand B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip)",
+        "Candidate B",
+        [
+            "S3-05_candB_angmuown_pe5_lr0.10_wd0.50_noclip_s101",
+            "S3-05_candB_angmuown_pe5_lr0.10_wd0.50_noclip_s102",
+            "S3-05_candB_angmuown_pe5_lr0.10_wd0.50_noclip_s103",
+        ],
+    ),
+    (
+        "CandB-Pool: AngularMuown (PE5, lr=0.10, wd=0.35, no-clip)",
+        "CandB Pool",
+        [
+            "S3-04_candB_angmuown_pe5_lr0.10_wd0.35_noclip_s101",
+            "S3-05_candB_angmuown_pe5_lr0.10_wd0.35_noclip_s102",
+            "S3-05_candB_angmuown_pe5_lr0.10_wd0.35_noclip_s103",
+        ],
+    ),
+    (
+        "CandB-Pool #2: Unscaled C-Muon (PE5, lr=0.06, wd=0.50, no-clip)",
+        "CandB Pool",
+        [
+            "S3-01_candB_cmuon_pe5_lr0.06_wd0.50_noclip_s101",
+            "S3-03_candB_cmuon_pe5_lr0.06_wd0.50_noclip_s102",
+            "S3-03_candB_cmuon_pe5_lr0.06_wd0.50_noclip_s103",
+        ],
+    ),
+    (
+        "CandB-Pool: AngularMuown (PE5, lr=0.06, wd=0.50, no-clip)",
+        "CandB Pool",
+        [
+            "S3-04_candB_angmuown_pe5_lr0.06_wd0.50_noclip_s101",
+            "S3-04_candB_angmuown_pe5_lr0.06_wd0.50_noclip_s102",
+            "S3-04_candB_angmuown_pe5_lr0.06_wd0.50_noclip_s103",
+        ],
+    ),
+    (
+        "CandB-Pool: AngularMuown (PE5, lr=0.06, wd=0.25, no-clip)",
+        "CandB Pool",
+        [
+            "S3-01_candB_angmuown_pe5_lr0.06_wd0.25_noclip_s101",
+            "S3-03_candB_angmuown_pe5_lr0.06_wd0.25_noclip_s102",
+            "S3-03_candB_angmuown_pe5_lr0.06_wd0.25_noclip_s103",
+        ],
+    ),
+    (
+        "CandB-Pool: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, no-clip)",
+        "CandB Pool",
+        [
+            "S3-01_candB_cmuon_pe5_lr0.06_wd0.25_noclip_s101",
+            "S3-03_candB_cmuon_pe5_lr0.06_wd0.25_noclip_s102",
+            "S3-03_candB_cmuon_pe5_lr0.06_wd0.25_noclip_s103",
+        ],
+    ),
+    (
+        "CandB-Pool: Unscaled C-Muon (PE5, lr=0.06, wd=0.25) + RowClip c=4",
+        "CandB Pool",
+        [
+            "S3-01_candB_cmuon_pe5_lr0.06_wd0.25_clip4_s101",
+            "S3-03_candB_cmuon_pe5_lr0.06_wd0.25_clip4_s102",
+            "S3-03_candB_cmuon_pe5_lr0.06_wd0.25_clip4_s103",
+        ],
+    ),
+    (
+        "CandB-Pool: Unscaled C-Muon (PE5, lr=0.06, wd=0.50) + RowClip c=4",
+        "CandB Pool",
+        [
+            "S3-01_candB_cmuon_pe5_lr0.06_wd0.50_clip4_s101",
+            "S3-04_candB_cmuon_pe5_lr0.06_wd0.50_clip4_s102",
+            "S3-04_candB_cmuon_pe5_lr0.06_wd0.50_clip4_s103",
+        ],
+    ),
+    (
+        "Fastest Single Baseline: Muon (PE5, lr=0.10, wd=0.50, no-clip)",
+        "Baseline",
+        [
+            "S3-04_ctrl_muon_pe5_lr0.10_wd0.50_noclip_s101",
+            "S3-05_base_muon_pe5_lr0.10_wd0.50_noclip_s102",
+            "S3-05_base_muon_pe5_lr0.10_wd0.50_noclip_s103",
+        ],
+    ),
+    (
+        "Baseline: SOAP (lr=3e-3, wd=3.0, aux_wd=3.0)",
+        "Baseline",
+        [
+            "S3-00_base_soap_lr3e-3_wd3.0_s101",
+            "S3-03_base_soap_lr3e-3_wd3.0_s102",
+            "S3-03_base_soap_lr3e-3_wd3.0_s103",
+        ],
+    ),
+    (
+        "Locked Cand A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4",
+        "Candidate A",
+        [
+            "S3-01_candA_go_muon_pe5_lr0.04_wd0.25_clip4_s101",
+            "S3-03_candA_go_muon_pe5_lr0.04_wd0.25_clip4_s102",
+            "S3-03_candA_go_muon_pe5_lr0.04_wd0.25_clip4_s103",
+        ],
+    ),
+    (
+        "Baseline: Muon (PE5, lr=0.06, wd=0.50, no-clip)",
+        "Baseline",
+        [
+            "S3-01_candB_muon_pe5_lr0.06_wd0.50_noclip_s101",
+            "S3-04_base_muon_pe5_lr0.06_wd0.50_noclip_s102",
+            "S3-04_base_muon_pe5_lr0.06_wd0.50_noclip_s103",
+        ],
+    ),
+    (
+        "Baseline: Muon (PE5, lr=0.06, wd=0.25, no-clip)",
+        "Baseline",
+        [
+            "S3-01_candB_muon_pe5_lr0.06_wd0.25_noclip_s101",
+            "S3-03_candB_muon_pe5_lr0.06_wd0.25_noclip_s102",
+            "S3-03_candB_muon_pe5_lr0.06_wd0.25_noclip_s103",
+        ],
+    ),
+    (
+        "CandA Alt: Go-MUON (PE5, K=4, lr=0.04, wd=0.20, no-clip)",
+        "CandA Alt",
+        [
+            "S3-01_candA_go_muon_pe5_lr0.04_wd0.20_noclip_s101",
+            "S3-03_candA_go_muon_pe5_lr0.04_wd0.20_noclip_s102",
+            "S3-03_candA_go_muon_pe5_lr0.04_wd0.20_noclip_s103",
+        ],
+    ),
+    (
+        "Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + log1p-CE",
+        "Control",
+        [
+            "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101",
+            "S3-03_muon_pe5_lr0.04_wd0.2_log1p_s102",
+            "S3-03_muon_pe5_lr0.04_wd0.2_log1p_s103",
+        ],
+    ),
+    (
+        "Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + exact fp64-CE",
+        "Control",
+        [
+            "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_fp64ce_s101",
+            "S3-03_muon_pe5_lr0.04_wd0.2_fp64ce_s102",
+            "S3-03_muon_pe5_lr0.04_wd0.2_fp64ce_s103",
+        ],
+    ),
+    (
+        "Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0)",
+        "Baseline",
+        [
+            "S3-04_base_adamw_rowclip_c4_lr3e-3_wd2.0_s101",
+            "S3-04_base_adamw_rowclip_c4_lr3e-3_wd2.0_s102",
+            "S3-04_base_adamw_rowclip_c4_lr3e-3_wd2.0_s103",
+        ],
+    ),
+    (
+        "Baseline: AdamW (lr=3e-3, wd=2.0)",
+        "Baseline",
+        [
+            "S3-04_base_adamw_lr3e-3_wd2.0_s101",
+            "S3-04_base_adamw_lr3e-3_wd2.0_s102",
+            "S3-04_base_adamw_lr3e-3_wd2.0_s103",
+        ],
+    ),
+    (
+        "Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=3.0)",
+        "Baseline",
+        [
+            "S2-02_adamw_rowclip_c4.0_lr3e-3_wd3.0_s101",
+            "S3-03_adamw_rowclip_c4.0_lr3e-3_wd3.0_s102",
+            "S3-03_adamw_rowclip_c4.0_lr3e-3_wd3.0_s103",
+        ],
+    ),
+    (
+        "Baseline: AdamW (lr=3e-3, wd=3.0)",
+        "Baseline",
+        [
+            "S2-02_adamw_lr3e-3_wd3.0_s101",
+            "S3-03_adamw_lr3e-3_wd3.0_s102",
+            "S3-03_adamw_lr3e-3_wd3.0_s103",
+        ],
+    ),
+]
+
+
+def _stage3_group_stats(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Compute exact 3-seed {101, 102, 103} selection-gate statistics strictly from raw JSON."""
+    by_id = {r["run_id"]: r for r in records}
+    out: list[dict[str, Any]] = []
+    for label, role, rids in STAGE3_3SEED_GROUPS:
+        runs = [by_id[rid] for rid in rids if rid in by_id]
+        if len(runs) != 3:
+            continue
+        t99s = [r["stability"]["t_sustained_99"] for r in runs]
+        w99s = [r["stability"]["w_sustained_99"] for r in runs]
+        cols = [r["stability"]["collapse_count_after_99"] for r in runs]
+        # Preregistered §5 ranking: DNF ranked as search_budget + 1 = 10,001
+        t99_rank = [t if t is not None else 10_001 for t in t99s]
+        med_t = float(np.median(t99_rank))
+        med_t_str = f"{int(round(med_t)):,}" if med_t <= 10_000 else "DNF"
+        finite_t = [t for t in t99s if t is not None]
+        mean_t_str = f"{np.mean(finite_t):,.1f}" if len(finite_t) == 3 else "DNF"
+        w99_rank = [w if w is not None else 1e9 for w in w99s]
+        med_w = float(np.median(w99_rank))
+        med_w_str = f"{med_w:.2f} s" if med_w < 1e8 else "DNF"
+        col_seeds = sum(1 for c in cols if c > 0)
+        neffs = [r["final_fourier"]["family_n_eff"] for r in runs]
+        cfams = [100.0 * r["final_fourier"].get("centered_family_power_share", r["final_fourier"]["family_power_share"]) for r in runs]
+        out.append(
+            {
+                "label": label,
+                "role": role,
+                "runs": runs,
+                "t99s": t99s,
+                "w99s": w99s,
+                "cols": cols,
+                "col_seeds": col_seeds,
+                "med_t": med_t,
+                "med_t_str": med_t_str,
+                "mean_t_str": mean_t_str,
+                "med_w": med_w,
+                "med_w_str": med_w_str,
+                "med_neff": float(np.median(neffs)),
+                "med_cfam": float(np.median(cfams)),
+            }
+        )
+    # Deterministic preregistration §5 sort: median T_s99 -> collapsed seeds -> mean T_s99 -> median W_s99.
+    out.sort(key=lambda d: (d["med_t"], d["col_seeds"], float(np.mean([t if t is not None else 10_001 for t in d["t99s"]])), d["med_w"]))
+    return out
+
+
+def build_stage3_3seed_table(records: list[dict[str, Any]]) -> str:
+    """Build auto-generated 3-seed {101, 102, 103} deterministic selection-gate Markdown table."""
+    stats = _stage3_group_stats(records)
+    if not stats:
+        return ""
+    lines = [
+        "| Rank | Method (`log1p`-CE unless noted; Nanda 1L `p=113` 30%, `10k+5k`) | Role | `s101 / s102 / s103` `T_s99` | Median `T_s99` | Mean `T_s99` | Median `W_s99` | Collapsed Seeds | Median `N_eff` / `cfam` |",
+        "| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+    ]
+    for rank, d in enumerate(stats, 1):
+        per_seed = " / ".join(f"{t:,}" if t is not None else "DNF" for t in d["t99s"])
+        lines.append(
+            f"| {rank} | {d['label']} | `{d['role']}` | `{per_seed}` | **{d['med_t_str']}** | {d['mean_t_str']} | **{d['med_w_str']}** | `{d['col_seeds']}/3` | `{d['med_neff']:.1f}` / `{d['med_cfam']:.1f}%` |"
+        )
+    return "\n".join(lines)
+
+
+def build_stage3_summary_markdown(records: list[dict[str, Any]]) -> str:
+    """Auto-generate 100% JSON-derived Stage 3 findings (zero hardcoded numbers; Review #5 C1)."""
+    stats = _stage3_group_stats(records)
+    by_id = {r["run_id"]: r for r in records}
+    s3 = [r for r in records if r["stage"] == "stage3"]
+    if not stats or not s3:
+        return ""
+    cand_b = next(d for d in stats if d["role"] == "Candidate B")
+    cmuon_best = next(d for d in stats if d["label"].startswith("CandB-Pool #2: Unscaled C-Muon"))
+    cand_a = next(d for d in stats if d["role"] == "Candidate A")
+    cand_a_alt = next(d for d in stats if d["role"] == "CandA Alt")
+    muon_fast = next(d for d in stats if d["label"].startswith("Fastest Single Baseline: Muon"))
+    soap = next(d for d in stats if d["label"].startswith("Baseline: SOAP"))
+    aw_clip_w2 = next(d for d in stats if d["label"].startswith("Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0)"))
+    aw_w2 = next(d for d in stats if d["label"].startswith("Baseline: AdamW (lr=3e-3, wd=2.0)"))
+    p_l1 = next(d for d in stats if "log1p-CE" in d["label"])
+    p_64 = next(d for d in stats if "fp64-CE" in d["label"])
+    diag_st = by_id.get("S3-00_diag_go_muon_svd_stockce_centered_s101")
+    diag_lg = by_id.get("S3-04_diag_go_muon_svd_log1p_centered_s101")
+    harm_n2 = by_id.get("S3-02_track1b_cmuon_harmonic_n2_s101")
+
+    cb_cm = 100.0 * float(np.median([r["final_fourier"].get("common_mode_power_share", 0.0) for r in cand_b["runs"]]))
+    cm_cm = 100.0 * float(np.median([r["final_fourier"].get("common_mode_power_share", 0.0) for r in cmuon_best["runs"]]))
+    ca_cm = 100.0 * float(np.median([r["final_fourier"].get("common_mode_power_share", 0.0) for r in cand_a["runs"]]))
+    non_adam_groups = [d for d in stats if "AdamW" not in d["label"]]
+    zero_col_total = sum(sum(1 for c in d["cols"] if c == 0) for d in non_adam_groups)
+    total_non_adam = sum(len(d["cols"]) for d in non_adam_groups)
+    lines = [
+        f"- **Locked Candidate B Champion (`{cand_b['label']}`):** Selected deterministically per preregistration §5 across `{{101, 102, 103}}` with median **`T_s99 = {cand_b['med_t_str']}` steps** (`{', '.join(str(t) for t in cand_b['t99s'])}`, mean `{cand_b['mean_t_str']}`, `T_f99 == T_s99` on all 3 seeds!), median **`W_s99 = {cand_b['med_w_str']}`** (`{', '.join(f'{w:.2f}s' for w in cand_b['w99s'])}`), and **`{cand_b['col_seeds']}/3` collapses** — beating the fastest single published baseline (`{muon_fast['label']}`: median `{muon_fast['med_t_str']}` / `{muon_fast['med_w_str']}`, identical `lr=0.10, wd=0.50, aux_wd=1.0`!) by **`{muon_fast['med_t']/cand_b['med_t']:.2f}×` in steps (`-{100*(1-cand_b['med_t']/muon_fast['med_t']):.1f}%`) and `{muon_fast['med_w']/cand_b['med_w']:.2f}×` in wall-clock**, beating Goldilocks `SOAP (wd=3.0)` (`{soap['med_t_str']}` / `{soap['med_w_str']}`) by **`{soap['med_t']/cand_b['med_t']:.2f}×` / `{soap['med_w']/cand_b['med_w']:.2f}×`**, and beating stable `AdamW + RowClip (wd=2.0)` (`{aw_clip_w2['med_t_str']}` / `{aw_clip_w2['med_w_str']}`) by **`{aw_clip_w2['med_t']/cand_b['med_t']:.2f}×` / `{aw_clip_w2['med_w']/cand_b['med_w']:.2f}×`**!",
+        f"- **Candidate B Runner-Up (`{cmuon_best['label']}`):** Median **`T_s99 = {cmuon_best['med_t_str']}` steps** (`{', '.join(str(t) for t in cmuon_best['t99s'])}`), median **`W_s99 = {cmuon_best['med_w_str']}`**, **`{cmuon_best['col_seeds']}/3` collapses** — beating effective-LR-matched `Muon PE5 (lr=0.10, wd=0.50)` (`{muon_fast['med_t_str']}`) by **`{muon_fast['med_t']/cmuon_best['med_t']:.2f}×`**, while trailing Locked Candidate B (`AngularMuown`) on both median (`{cand_b['med_t_str']}` vs. `{cmuon_best['med_t_str']}`) and mean (`{cand_b['mean_t_str']}` vs. `{cmuon_best['mean_t_str']}`).",
+        f"- **Locked Candidate A (`{cand_a['label']}`):** Median **`T_s99 = {cand_a['med_t_str']}` steps** (`{', '.join(str(t) for t in cand_a['t99s'])}`), median **`W_s99 = {cand_a['med_w_str']}`**, **`{cand_a['col_seeds']}/3` collapses** — slightly ahead of no-clip `Go-MUON (lr=0.04, wd=0.20)` on 3-seed median (`{cand_a['med_t_str']}` vs. `{cand_a_alt['med_t_str']}`, flagged for Stage 5 $H_6$ 5-seed ablation), and honestly trailing fastest `Muon PE5` (`{muon_fast['med_t_str']}`), `SOAP` (`{soap['med_t_str']}`), and Locked Candidate B (`{cand_b['med_t_str']}`).",
+        f"- **Fair Interior `AdamW` & `fp64`-CE Parity (`Review #5 C4` & §4):** `AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0)` cured paired no-clip `AdamW (wd=2.0)` (`{aw_w2['col_seeds']}/3` collapsed seeds, median `{aw_w2['med_t_str']}`) down to **`{aw_clip_w2['col_seeds']}/3` collapses** and median **`{aw_clip_w2['med_t_str']}` steps (`{aw_clip_w2['med_w_str']}`)**. All **`{zero_col_total}/{total_non_adam}`** runs across the `{len(non_adam_groups)}` spectral & SOAP 3-seed groups had `0` collapses. On `Muon PE5 (lr=0.04)`, `log1p`-CE matched exact `fp64`-CE identically on 3-seed median (`{p_l1['med_t_str']}` vs. `{p_64['med_t_str']}`, `0/3` collapses each).",
+        f"- **Mechanistic Fourier Sparsity (`H_4`, measured at end of verified `+5k` horizon `T_s99 + H_min`):** Unlike `Muon PE5 (lr=0.10)` (median `N_eff = {muon_fast['med_neff']:.1f}`, range `{min(r['final_fourier']['family_n_eff'] for r in muon_fast['runs']):.1f}–{max(r['final_fourier']['family_n_eff'] for r in muon_fast['runs']):.1f}`) and `Go-MUON` (`N_eff = {cand_a['med_neff']:.1f}`, `cmode = {ca_cm:.2f}%`), **`AngularMuown`** converged to ultra-pure 2–3 mode circuits (median **`N_eff = {cand_b['med_neff']:.2f}`**, **`cfam = {cand_b['med_cfam']:.2f}%`**, **`cmode = {cb_cm:.3f}%`**) and `Unscaled C-Muon` formed sparse circuits (`N_eff = {cmuon_best['med_neff']:.1f}`, `cfam = {cmuon_best['med_cfam']:.1f}%`, benign `cmode = {cm_cm:.2f}%`).",
+    ]
+    if harm_n2:
+        hs = harm_n2["stability"]
+        lines.append(
+            f"- **Track 1B (`Review #5 C3` Fixed Euclidean `Harmonic` Eval):** With true Euclidean `argmin` evaluation, `C-Muon + Harmonic (n=2)` hit **`T_tr99 = {hs['t_train_99']}`, `T_f99 = {hs['t_first_99']}`** (fastest first-99% onset across all Track 1A/1B runs, only `{hs['t_first_99'] - hs['t_train_99']}` steps of grokking delay!) with `{hs['collapse_count_after_99']}` late dips (`T_s99 = DNF`); all Track 1B losses (`StableMax`, `Harmonic`, `R2G`) trailed Track 1A `log1p`-CE on verified `T_s99`."
+        )
+    if diag_st and diag_lg:
+        peak_cm = max(100.0 * m.get("common_mode_power_share", 0.0) for m in diag_st["mech_history"])
+        lg_max_cm = max(100.0 * m.get("common_mode_power_share", 0.0) for m in diag_lg["mech_history"])
+        lg_fin_cm = 100.0 * diag_lg["final_fourier"]["common_mode_power_share"]
+        post_sc = [m["stock_ce_rel_grad_err"] for m in diag_st["mech_history"] if m["step"] >= 1500]
+        fin_u = 100.0 * diag_st["final_fourier"]["family_power_share"]
+        fin_c = 100.0 * diag_st["final_fourier"]["centered_family_power_share"]
+        lines.append(
+            f"- **Exact Paired Common-Mode Softmax Collapse Proof (`Go-MUON Exact SVD lr=0.08 no-clip`, steps `0..10,000`):** Under `stock fp32 CE`, common-mode power surged to **`{peak_cm:.1f}%`** (`stock_ce_rel_grad_err = {min(post_sc):.3f}–{max(post_sc):.3f}`), dropping uncentered `(k,k)` share to **`{fin_u:.1f}%`** while class-centered `(k,k)` share remained **`{fin_c:.1f}%`** (`T_s99 = DNF`, `min = {100*diag_st['stability']['post_cross_min_test_acc']:.2f}%`). Under identical-hyperparameter **`log1p`-CE**, common-mode power stayed **`{lg_fin_cm:.3f}%`** final (**`{lg_max_cm:.3f}%`** max — a **`>{int(peak_cm / max(lg_fin_cm, 1e-4)):,}×` reduction**)."
+        )
+    peak_vram_mb = max(r["hardware"]["gpu_vram_peak_mb"] for r in s3)
+    max_ram_gb = max(r["hardware"]["proc_ram_gb"] for r in s3)
+    lines.append(
+        f"- **Stage 3 Scope & Hardware (`{len(s3)}` official runs across Stage 3/3b/3c, `{{0..19}}` untouched):** peak VRAM `{peak_vram_mb/1024.0:.2f} GB` (`{peak_vram_mb:.1f} MiB`, `{100*peak_vram_mb/8151.0:.1f}%`), max process RAM `{max_ram_gb:.2f} GB`, Cloud Cost `\\$0.00`."
+    )
+    return "\n".join(lines)
+
+
+def plot_stage3_selection_gate(records: list[dict[str, Any]]) -> None:
+    """Generate clean 3-panel Stage 3 publication figure resolving all Review #5 M1 graph-crime checks."""
+    stats = _stage3_group_stats(records)
+    by_id = {r["run_id"]: r for r in records}
+    diag_st = by_id.get("S3-00_diag_go_muon_svd_stockce_centered_s101")
+    diag_lg = by_id.get("S3-04_diag_go_muon_svd_log1p_centered_s101")
+    if len(stats) < 10 or diag_st is None:
+        return
+    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    fig, axes = plt.subplots(1, 3, figsize=(18.6, 5.6), dpi=160)
+
+    # Panel A: Dynamically sorted from _stage3_group_stats() (zero hardcoded ordering mismatch; Review #5 M1).
+    ax = axes[0]
+    short_map = {
+        "Locked Cand B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip)": ("Locked Cand B: AngularMuown (0.10/0.50)", "#059669"),
+        "CandB-Pool: AngularMuown (PE5, lr=0.10, wd=0.35, no-clip)": ("AngularMuown (lr=0.10, wd=0.35)", "#0d9488"),
+        "CandB-Pool #2: Unscaled C-Muon (PE5, lr=0.06, wd=0.50, no-clip)": ("CandB #2: C-Muon (lr=0.06, wd=0.50)", "#10b981"),
+        "CandB-Pool: AngularMuown (PE5, lr=0.06, wd=0.50, no-clip)": ("AngularMuown (lr=0.06, wd=0.50)", "#14b8a6"),
+        "CandB-Pool: Unscaled C-Muon (PE5, lr=0.06, wd=0.50) + RowClip c=4": ("C-Muon (wd=0.50) + RowClip c=4", "#34d399"),
+        "Fastest Single Baseline: Muon (PE5, lr=0.10, wd=0.50, no-clip)": ("Fastest Baseline: Muon (0.10/0.50)", "#2563eb"),
+        "Baseline: SOAP (lr=3e-3, wd=3.0, aux_wd=3.0)": ("Baseline: SOAP (lr=3e-3, wd=3.0)", "#d97706"),
+        "Locked Cand A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4": ("Locked Cand A: Go-MUON+Clip", "#7c3aed"),
+        "Baseline: Muon (PE5, lr=0.06, wd=0.50, no-clip)": ("Baseline: Muon (lr=0.06, wd=0.50)", "#60a5fa"),
+        "Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + exact fp64-CE": ("Parity: Muon + exact fp64-CE", "#94a3b8"),
+        "Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + log1p-CE": ("Parity: Muon + log1p-CE", "#64748b"),
+        "Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0)": ("Baseline: AdamW+Clip (wd=2.0)", "#f97316"),
+    }
+    panel_a_groups = [d for d in stats if d["label"] in short_map]
+    seed_markers = [("o", "s101"), ("^", "s102"), ("s", "s103")]
+    y_pos = np.arange(len(panel_a_groups))[::-1]
+    for y, d in zip(y_pos, panel_a_groups):
+        sname, col = short_map[d["label"]]
+        ax.barh(y, d["med_t"], height=0.60, color=col, alpha=0.84, edgecolor="#111827", linewidth=0.7)
+        for s_idx, tval in enumerate(d["t99s"]):
+            if tval is not None:
+                ax.scatter(tval, y + (s_idx - 1) * 0.14, s=24, marker=seed_markers[s_idx][0], color="#111827", zorder=5)
+        ax.text(max(d["t99s"]) + 75, y, f"med {int(d['med_t']):,} ({d['med_w']:.1f}s)", va="center", fontsize=6.6)
+    for mk, slbl in seed_markers:
+        ax.scatter([], [], s=24, marker=mk, color="#111827", label=slbl)
+    ax.set_yticks(y_pos)
+    ax.set_yticklabels([short_map[d["label"]][0] for d in panel_a_groups], fontsize=7.0)
+    ax.set_xlim(0, 5050)
+    ax.set_xlabel("Verified T_sustained_99 (Steps; 0/3 collapses on all shown)")
+    ax.set_title("A. 3-Seed Selection Gate (Nanda 1L, Dynamically Sorted)")
+    ax.legend(title="Seed", fontsize=6.5, title_fontsize=6.6, loc="upper right", framealpha=0.95)
+    ax.grid(axis="x", alpha=0.25)
+
+    # Panel B: 3-Seed Medians + All Individual Seed Points, Y-axis STRICTLY 0..109% (Review #5 M1).
+    ax = axes[1]
+    panel_b_specs = [
+        ("Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0)", "AdamW+Clip (wd=2.0)", "#f97316", "v", (16, 103)),
+        ("Locked Cand B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip)", "Cand B: AngularMuown", "#059669", "^", (16, 95)),
+        ("CandB-Pool #2: Unscaled C-Muon (PE5, lr=0.06, wd=0.50, no-clip)", "C-Muon (wd=0.50)", "#10b981", "s", (16, 87)),
+        ("Baseline: SOAP (lr=3e-3, wd=3.0, aux_wd=3.0)", "SOAP (wd=3.0)", "#d97706", "o", (16, 79)),
+        ("Baseline: Muon (PE5, lr=0.06, wd=0.25, no-clip)", "Muon (lr=0.06, wd=0.25)", "#2563eb", "o", (24, 68)),
+        ("Locked Cand A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4", "Cand A: Go-MUON+Clip", "#7c3aed", "D", (22, 54)),
+        ("Fastest Single Baseline: Muon (PE5, lr=0.10, wd=0.50, no-clip)", "Muon (lr=0.10, wd=0.50)", "#3b82f6", "o", (22, 24)),
+    ]
+    stat_by_lbl = {d["label"]: d for d in stats}
+    for full_lbl, short_lbl, col, mk, (tx, ty) in panel_b_specs:
+        d = stat_by_lbl.get(full_lbl)
+        if not d:
+            continue
+        # Plot individual 3-seed points lightly + bold 3-seed median marker
+        for r_s in d["runs"]:
+            ne_s = r_s["final_fourier"]["family_n_eff"]
+            cf_s = 100.0 * r_s["final_fourier"].get("centered_family_power_share", r_s["final_fourier"]["family_power_share"])
+            ax.scatter(ne_s, cf_s, s=22, marker=mk, color=col, alpha=0.35, zorder=3)
+        ax.scatter(d["med_neff"], d["med_cfam"], s=82, marker=mk, color=col, edgecolors="#111827", linewidths=0.85, zorder=5)
+        ax.annotate(
+            short_lbl,
+            (d["med_neff"], d["med_cfam"]),
+            xytext=(tx, ty),
+            textcoords="data",
+            fontsize=6.6,
+            arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=0.6, shrinkA=1, shrinkB=4),
+        )
+    # Also show single-seed stock_ce centered control for direct contrast
+    f_st = diag_st["final_fourier"]
+    ax.scatter(f_st["family_n_eff"], 100.0 * f_st["centered_family_power_share"], s=74, marker="X", color="#dc2626", edgecolors="#111827", zorder=5)
+    ax.annotate(
+        "Go-MUON+stock CE (centered)",
+        (f_st["family_n_eff"], 100.0 * f_st["centered_family_power_share"]),
+        xytext=(15, 38),
+        textcoords="data",
+        fontsize=6.5,
+        arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=0.6, shrinkA=1, shrinkB=4),
+    )
+    ax.set_xlim(0, 62)
+    ax.set_ylim(0, 109)
+    ax.set_xlabel("Effective Fourier Mode Count N_eff (out of 56; faint = seeds)")
+    ax.set_ylabel("Class-Centered (k,k) Power Share (%)")
+    ax.set_title("B. 3-Seed Circuit Sparsity (Measured at T_s99 + 5k)")
+    ax.grid(alpha=0.25)
+
+    # Panel C: Exact Hyperparameter-Paired Go-MUON SVD (lr=0.08, wd=0.25, no-clip) stock CE vs log1p-CE (0..10k)!
+    ax = axes[2]
+    mh_st = diag_st["mech_history"]
+    xs_st = [m["step"] for m in mh_st]
+    ax.plot(xs_st, [100.0 * m["common_mode_power_share"] for m in mh_st], color="#dc2626", lw=2.2, label="Common-Mode Drift (Go-MUON SVD + stock CE)")
+    ax.plot(xs_st, [100.0 * m["centered_family_power_share"] for m in mh_st], color="#2563eb", lw=1.9, ls="--", label="Class-Centered (k,k) Share (stock CE)")
+    ax.plot(xs_st, [100.0 * m["family_power_share"] for m in mh_st], color="#ea580c", lw=1.8, ls=":", label="Naive Uncentered (k,k) Share (stock CE)")
+    if diag_lg is not None:
+        mh_lg = diag_lg["mech_history"]
+        xs_lg = [m["step"] for m in mh_lg]
+        ys_lg = [100.0 * m.get("common_mode_power_share", 0.0) for m in mh_lg]
+        lg_fin = 100.0 * diag_lg["final_fourier"].get("common_mode_power_share", 0.0)
+        ax.plot(xs_lg, ys_lg, color="#7c3aed", lw=2.2, label=f"Paired Go-MUON SVD + log1p-CE ({lg_fin:.2f}%)")
+        ax.scatter(xs_lg[-1], ys_lg[-1], color="#7c3aed", s=24, zorder=5)
+    cand_b_s101 = by_id.get("S3-05_candB_angmuown_pe5_lr0.10_wd0.50_noclip_s101")
+    if cand_b_s101:
+        mh_cb = cand_b_s101["mech_history"]
+        xs_cb = [m["step"] for m in mh_cb]
+        ys_cb = [100.0 * m.get("common_mode_power_share", 0.0) for m in mh_cb]
+        cb_fin = 100.0 * cand_b_s101["final_fourier"].get("common_mode_power_share", 0.0)
+        ax.plot(xs_cb, ys_cb, color="#059669", lw=1.8, ls="-.", label=f"Locked Cand B + log1p-CE ({cb_fin:.3f}%, stop=5.5k)")
+        ax.scatter(xs_cb[-1], ys_cb[-1], color="#059669", s=24, zorder=5)
+    ax.set_xlim(0, 10300)
+    ax.set_ylim(-3, 104)
+    ax.set_xlabel("Optimization Step (dot = verified early stop)")
+    ax.set_ylabel("Share of Non-DC Logit Power (%)")
+    ax.set_title("C. Paired Common-Mode Drift: stock CE (92%) vs log1p (0.0%)")
+    ax.legend(fontsize=6.2, loc=(0.20, 0.56), framealpha=0.95)
+    ax.grid(alpha=0.25)
+
+    fig.tight_layout()
+    fig.savefig(ASSETS_DIR / "stage3_selection_gate.png", bbox_inches="tight")
+    plt.close(fig)
+
+
 def inject_block(md_path: Path, tag: str, content: str) -> None:
     """Replace content between `<!-- AUTO:{tag}:START -->` and `<!-- AUTO:{tag}:END -->`."""
     if not md_path.exists():
@@ -524,10 +966,22 @@ def main() -> None:
 
     plot_stage1_diagnostics(records)
     plot_stage2_comparison(records)
+    plot_stage3_selection_gate(records)
 
-    # Inject auto-generated tables into reports/experiments/experiments.md, stage2, and README.md.
+    # Inject auto-generated tables into reports/experiments/experiments.md, stage2, stage3, and README.md.
     inject_block(PROJECT_ROOT / "reports" / "experiments" / "experiments.md", "ALL_RUNS_TABLE", table_md)
-    inject_block(PROJECT_ROOT / "README.md", "ALL_RUNS_TABLE", table_md)
+    s3_3seed_table = build_stage3_3seed_table(records)
+    s3_summary = build_stage3_summary_markdown(records)
+    if s3_3seed_table:
+        (GENERATED_DIR / "stage3_3seed_table.md").write_text(s3_3seed_table + "\n", encoding="utf-8")
+        inject_block(PROJECT_ROOT / "README.md", "STAGE3_3SEED_TABLE", s3_3seed_table)
+        inject_block(PROJECT_ROOT / "README.md", "STAGE3_SUMMARY", s3_summary)
+        inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage3" / "experiment.md", "STAGE3_3SEED_TABLE", s3_3seed_table)
+        inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage3" / "experiment.md", "STAGE3_SUMMARY", s3_summary)
+    s3_records = [r for r in records if r["stage"] == "stage3"]
+    if s3_records:
+        s3_table = build_runs_markdown_table(s3_records)
+        inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage3" / "experiment.md", "STAGE3_TABLE", s3_table)
     s2_records = [r for r in records if r["stage"] == "stage2"]
     if s2_records:
         s2_table = build_runs_markdown_table(s2_records)

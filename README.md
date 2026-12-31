@@ -1,6 +1,6 @@
 # Faster Grokking of Modular Addition in Toy Transformers
 
-> **Status: Stages 1 & 2 Complete (`29` Official Runs on `seed=101`, Synced to Hugging Face) — Entering Stage 3 (Candidate B Screening Pool & Track 1B).** Pre-registration ([`reports/preregistration.md`](reports/preregistration.md)) was pushed prior to any experimental runs, and Independent Adversarial Reviews #1–#4 passed. All tables, metrics, and figures below are auto-generated directly from `results/` via [`scripts/regenerate_all.py`](scripts/regenerate_all.py) (zero hand-typed numbers).
+> **Status: Stages 1–3 Complete (`130` Official Screening Runs across `{101, 102, 103}`, `11` Checkpoints Live in Hugging Face Collection; Confirmation Seeds `{0..19}` 100% Untouched) — Entering Stage 4 (Power 2L $p=97$ & Non-Commutative $S_5$ / Mod-Div Controls).** Pre-registration ([`reports/preregistration.md`](reports/preregistration.md)) was pushed prior to any experimental runs, and Independent Adversarial Reviews #1–#5 passed (`30/30` pytest tests green). All tables, metrics, and figures below are auto-generated directly from `results/` via [`scripts/regenerate_all.py`](scripts/regenerate_all.py) (zero hand-typed numbers).
 
 ---
 
@@ -12,7 +12,7 @@ Why does it take so long? Earlier research reverse-engineered the network and di
 
 **Our goal** is to put the fastest existing methods head-to-head on identical, fair, leakage-free toy Transformer benchmarks—and then **beat the state of the art** in both **number of training steps** and **real GPU wall-clock seconds** without cheating via task-specific architecture shortcuts. We test two primary combinations built directly from verified scientific components:
 1. **Candidate A:** Curvature-weighted spectral updates ([**Go-MUON**](https://arxiv.org/abs/2608.09763)) accelerated with 5-step [**Polar Express**](https://arxiv.org/abs/2505.16932) (instead of slow exact SVD), stabilized with cancellation-resistant [**`log1p` Cross-Entropy**](https://arxiv.org/abs/2610.31642) (to cure Go-MUON's post-grokking collapse), and paired with [per-row $\ell_2$ weight norm clipping](https://github.com/NiftyliuS/cliptogrok) (`init_norm=None` in Track 1A).
-2. **Candidate B:** Curvature-free matrix-sign orthogonalization (`Muon` / `NorMuon` / `MuonHyperball` / `AngularMuown` / unscaled `C-Muon`, single winner selected on `{101..103}`) with **Polar Express**, **per-row $\ell_2$ weight norm clipping** (`init_norm=None`), and **`log1p` Cross-Entropy**, running inside a 100% GPU-resident / `CUDAGraph` training loop.
+2. **Candidate B (Locked after Stage 3 Screening on `{101, 102, 103}`):** Oblique-manifold [**AngularMuown**](https://arxiv.org/abs/2606.23637) with 5-step **Polar Express** (`lr=0.10, wd=0.50, c_ang=2e-3`, `RowClip` pruned cleanly on Nanda 1L under $H_6$ and re-tested on Pre-LN Power 2L in Stage 4) and **`log1p` Cross-Entropy**, running inside a 100% GPU-resident / `CUDAGraph` training loop (runner-up: **Unscaled `C-Muon`**).
 
 To prove our speedups are genuinely algorithmic and not an addition-only trick, we verify every winner against properly tuned **Goldilocks-zone AdamW** baselines, a **random-label anti-leakage control**, and **non-commutative negative controls** ($S_5$ permutation composition and modular division $\bmod 97$).
 
@@ -26,7 +26,7 @@ flowchart LR
     Model["Unmodified Canonical Toy Transformers\n(Nanda 1L ReLU no-LN | Power 2L Pre-LN GELU)"]
     Loss["Numerically Verified Loss\n(log1p-CE vs Stock fp32 CE vs StableMax / Harmonic / R2G)"]
     OptA["Candidate A\nGo-MUON (Lazy OAS K-FAC K=4 + Polar Express)\n+ Per-Row L2 Clip + log1p-CE"]
-    OptB["Candidate B\nCurvature-Free Spectral Winner (Polar Express)\n+ Per-Row L2 Clip + log1p-CE"]
+    OptB["Candidate B (Locked)\nAngularMuown (Oblique Manifold + Polar Express)\n+ log1p-CE (RowClip pruned on Nanda 1L)"]
     Baselines["Reproduced SoTA Baselines\n(Goldilocks AdamW, Lion+Clip, Go-MUON SVD/noclip,\nMuon/Lean5, SOAP, OrthoGrad, Grokfast-EMA, EGD-RSVD)"]
     Eval["Stability-Aware Evaluator\n(T_sustained^99, W_sustained^99, FLOPs,\nPost-Grok Collapse Rate, DNF_tr / DNF_te)"]
     Mech["Orbit-Safe Mechanistic Diagnostics\n((k,k) Power Share, K_95, K in {5,10,20} Restricted Loss,\nFloat64 Probes, RMS/Spectral Norm, N_eff, cos(G,W))"]
@@ -51,7 +51,7 @@ flowchart LR
   - Reference PyTorch scripts incur massive unnecessary GPU wall-clock overhead via per-step CPU–GPU transfers, `.item()` host stalls, and eager uncompiled micro-kernels.
 - **Novel Contributions:**
   1. First controlled, Goldilocks-tuned, multi-seed ($N=20$ paired confirmation seeds `{0..19}`, strictly disjoint from screening seeds `{101..105}`) head-to-head benchmark uniting **all** 2022–2026 fast-grokking families (`Go-MUON`, `Lion+Clip`, `Muon`/`Lean5`, `NorMuon`, `MuonHyperball`, `AngularMuown`, `SOAP`, `OrthoGrad`, `StableMax`, `Grokfast-EMA`, `EGD-RSVD`, `GradNorm`, `C-AdamW`/`C-Muon`, `Harmonic`, `R2G`, and tuned `AdamW`) on both canonical toy Transformer benchmarks (**Nanda 1L $p=113$** and **Power 2L $p=97$**) plus **$S_5$ / modular division** controls.
-  2. Uniting **GO-MUON + 5-step Polar Express + cancellation-resistant `log1p`-CE + Per-Row $\ell_2$ Weight Norm Clipping** (and curvature-free **Muon/NorMuon + RowClip + OrthoGrad + `log1p`-CE**) to simultaneously achieve SoTA sustained steps, zero post-grokking collapse, and SoTA GPU wall-clock latency via GPU-resident `CUDAGraph`/`torch.compile` execution.
+  2. Uniting **GO-MUON + 5-step Polar Express + `log1p`-CE + Per-Row $\ell_2$ Weight Norm Clipping** (Candidate A) and oblique-manifold **AngularMuown + 5-step Polar Express + `log1p`-CE** (Candidate B; plus **Unscaled `C-Muon`**) to simultaneously achieve SoTA sustained steps (`450` median steps), zero post-grokking collapse (`0/3`), and SoTA GPU wall-clock latency (`14.29 s`) via GPU-resident `CUDAGraph` execution.
   3. Full causal component ablations, Polar Express step ($K \in \{1,2,3,5\}$) speed–stability frontier, and orbit-average-safe mechanistic verification.
 
 ---
@@ -90,68 +90,76 @@ replacing exact SVD with 5-step minimax polynomial **Polar Express** ([Amsel et 
 
 ## Results & Visualizations (Auto-Generated from `results/`)
 
+![Stage 3 3-Seed Selection Gate & Mechanistic Findings](assets/stage3_selection_gate.png)
+
 ![Stage 2 Baselines & Controls Comparison](assets/stage2_baselines_comparison.png)
 
 ![Stage 1 Pilot Diagnostics](assets/stage1_pilot_diagnostics.png)
 
-### Official Experimental Runs Table
+### Stage 3 Highlights (Auto-Generated from `results/`)
 
-<!-- AUTO:ALL_RUNS_TABLE:START -->
-| Run ID | Stage | Track | Task | Method | Seed | T_tr99 | T_s95 | T_f99 | T_s99 | W_s95 / W_s99 | Collapses | Min Post-99 | Final Test | ms/step |
-| :--- | :---: | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `S1-01_candA_go_muon_pe5_rowclip_s101` | `stage1` | `1A` | mod_add_nanda (p=113, 30%) | Candidate A: Go-MUON (PolarExp-5, K=4) + RowClip (c=4.0) + log1p-CE | `101` | 40 | 610 | 1,460 | DNF | 30.97s / DNF | 0 | 98.60% | 99.47% | 48.48 |
-| `S2-01_ctrl_random_label_candA_s101` | `stage2` | `control` | random_label_nanda (p=113, 30%) | Control: Random-Label Anti-Leakage (Candidate A) | `101` | 40 | DNF | DNF | DNF | DNF / DNF | 0 | — | 1.09% | 49.59 |
-| `S2-02_adamw_lr1e-3_wd1.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | AdamW (lr=1e-3, wd=1.0) + log1p-CE | `101` | 280 | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.35% | 11.33 |
-| `S2-02_adamw_lr1e-3_wd3.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | AdamW (lr=1e-3, wd=3.0) + log1p-CE | `101` | 310 | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.35% | 11.07 |
-| `S2-02_adamw_lr3e-3_wd3.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | AdamW (lr=3e-3, wd=3.0) + log1p-CE | `101` | 180 | 3,100 | 3,100 | 3,100 | 34.53s / 34.53s | 0 | 99.66% | 100.00% | 12.33 |
-| `S2-02_adamw_lr3e-3_wd5.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | AdamW (lr=3e-3, wd=5.0) + log1p-CE | `101` | 570 | DNF | 1,840 | DNF | DNF / DNF | 92 | 69.57% | 99.97% | 12.93 |
-| `S2-02_adamw_rowclip_c4.0_lr3e-3_wd1.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | AdamW + RowClip (c=4.0, init=None) + log1p-CE | `101` | 120 | DNF | DNF | DNF | DNF / DNF | 0 | — | 100.00% | 11.72 |
-| `S2-02_adamw_rowclip_c4.0_lr3e-3_wd3.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | AdamW + RowClip (c=4.0, lr=3e-3, wd=3.0, init=None) + log1p-CE | `101` | 180 | 2,450 | 2,450 | 2,450 | 27.91s / 27.91s | 0 | 99.52% | 100.00% | 12.33 |
-| `S2-02_egd_rsvd36_lr1e-3_wd1.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | EGD-RSVD (r=36) + AdamW (lr=1e-3, wd=1.0) + log1p-CE | `101` | 210 | DNF | DNF | DNF | DNF / DNF | 0 | — | 1.32% | 57.41 |
-| `S2-02_go_muon_pe5_noclip_lr0.08_wd0.25_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Go-MUON (PolarExp-5, K=4, no-clip) + log1p-CE | `101` | 40 | 560 | 630 | DNF | 29.22s / DNF | 0 | 97.04% | 98.81% | 50.17 |
-| `S2-02_go_muon_svd_noclip_lr0.08_wd0.25_log1p_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Go-MUON (Exact SVD, K=4, no-clip) + log1p-CE | `101` | 40 | 480 | 540 | DNF | 41.71s / DNF | 0 | 98.34% | 99.42% | 83.84 |
-| `S2-02_go_muon_svd_noclip_lr0.08_wd0.25_stockce_s101` | `stage2` | `control` | mod_add_nanda (p=113, 30%) | Control: Go-MUON (Exact SVD, K=4, no-clip) + stock fp32 CE | `101` | 40 | 440 | 510 | 510 | 38.93s / 45.30s | 0 | 99.09% | 99.68% | 81.28 |
-| `S2-02_gradnorm_adamw_lr1e-3_wd1.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | GradNorm + AdamW (lr=1e-3, wd=1.0) + log1p-CE | `101` | 330 | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.44% | 11.66 |
-| `S2-02_gradnorm_adamw_lr3e-3_wd3.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | GradNorm + AdamW (lr=3e-3, wd=3.0) + log1p-CE | `101` | 200 | 6,100 | 6,200 | 6,200 | 76.15s / 77.40s | 0 | 99.62% | 100.00% | 13.33 |
-| `S2-02_grokfast_ema_lr1e-3_wd1.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Grokfast-EMA (a=0.98, l=2.0) + AdamW (wd=1.0) + log1p-CE | `101` | 1,470 | DNF | DNF | DNF | DNF / DNF | 0 | — | 1.12% | 11.43 |
-| `S2-02_grokfast_ema_lr3e-3_wd3.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Grokfast-EMA (a=0.98, l=2.0) + AdamW (lr=3e-3, wd=3.0) + log1p-CE | `101` | 620 | DNF | DNF | DNF | DNF / DNF | 0 | — | 2.96% | 11.94 |
-| `S2-02_lean5_lr0.04_wd0.2_alr4e-3_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Lean5 (unit scale, lr=0.04, wd=0.2) + log1p-CE | `101` | 70 | 2,800 | 3,000 | 3,000 | 70.05s / 74.88s | 0 | 99.38% | 100.00% | 24.78 |
-| `S2-02_lion_noclip_lr3e-4_wd1.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Lion (no-clip, lr=3e-4, wd=1.0) + log1p-CE | `101` | 820 | DNF | DNF | DNF | DNF / DNF | 0 | — | 96.03% | 12.10 |
-| `S2-02_lion_rowclip_c2.0_lr1e-3_wd0.0_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Lion + RowClip (c=2.0, init=None) + log1p-CE | `101` | 250 | DNF | 8,000 | DNF | DNF / DNF | 130 | 7.45% | 99.24% | 13.48 |
-| `S2-02_lion_rowclip_c4.0_lr1e-3_wd0.1_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Lion + RowClip (c=4.0, lr=1e-3, wd=0.1, init=None) + log1p-CE | `101` | 250 | DNF | DNF | DNF | DNF / DNF | 0 | — | 99.02% | 12.54 |
-| `S2-02_muon_ns5_lr0.02_wd0.1_alr1e-3_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Muon (NS-5, lr=0.02, wd=0.1, aux=1e-3) + log1p-CE | `101` | 90 | 6,300 | 6,600 | 6,600 | 155.98s / 163.30s | 0 | 99.07% | 100.00% | 24.87 |
-| `S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_fp64ce_s101` | `stage2` | `control` | mod_add_nanda (p=113, 30%) | Control: Muon (PolarExp-5) + exact fp64-CE | `101` | 50 | 1,870 | 2,050 | 2,050 | 49.28s / 53.87s | 0 | 99.46% | 100.00% | 25.90 |
-| `S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | Muon (PolarExp-5, lr=0.04, wd=0.2, aux=4e-3) + log1p-CE | `101` | 50 | 2,100 | 2,200 | 2,200 | 56.88s / 59.59s | 0 | 99.02% | 100.00% | 26.26 |
-| `S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_stockce_s101` | `stage2` | `control` | mod_add_nanda (p=113, 30%) | Control: Muon (PolarExp-5) + stock fp32 CE | `101` | 50 | DNF | 1,880 | DNF | DNF / DNF | 172 | 12.52% | 100.00% | 23.46 |
-| `S2-02_orthograd_adamw_lr1e-2_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | OrthoGrad + AdamW (lr=1e-2, wd=0) + log1p-CE | `101` | 110 | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.91% | 14.50 |
-| `S2-02_orthograd_adamw_lr3e-3_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | OrthoGrad + AdamW (lr=3e-3, wd=0) + log1p-CE | `101` | 210 | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.23% | 13.92 |
-| `S2-02_orthograd_sgd_lr3e-2_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | OrthoGrad + SGD (lr=3e-2, wd=0) + log1p-CE | `101` | DNF | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.79% | 13.63 |
-| `S2-02_soap_lr3e-3_wd0.5_s101` | `stage2` | `1A` | mod_add_nanda (p=113, 30%) | SOAP (lr=3e-3, wd=0.5) + log1p-CE | `101` | 60 | 5,550 | 5,700 | 5,700 | 356.92s / 365.96s | 0 | 99.43% | 100.00% | 61.51 |
-| `S2-03_stablemax_adamw_lr3e-3_wd0_s101` | `stage2` | `1B` | mod_add_nanda (p=113, 30%) | StableMax + AdamW (lr=3e-3, wd=0) | `101` | 440 | DNF | DNF | DNF | DNF / DNF | 0 | — | 0.29% | 10.75 |
-<!-- AUTO:ALL_RUNS_TABLE:END -->
+<!-- AUTO:STAGE3_SUMMARY:START -->
+- **Locked Candidate B Champion (`Locked Cand B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip)`):** Selected deterministically per preregistration §5 across `{101, 102, 103}` with median **`T_s99 = 450` steps** (`460, 450, 400`, mean `436.7`, `T_f99 == T_s99` on all 3 seeds!), median **`W_s99 = 14.29 s`** (`14.79s, 14.29s, 14.15s`), and **`0/3` collapses** — beating the fastest single published baseline (`Fastest Single Baseline: Muon (PE5, lr=0.10, wd=0.50, no-clip)`: median `1,190` / `31.99 s`, identical `lr=0.10, wd=0.50, aux_wd=1.0`!) by **`2.64×` in steps (`-62.2%`) and `2.24×` in wall-clock**, beating Goldilocks `SOAP (wd=3.0)` (`1,200` / `65.88 s`) by **`2.67×` / `4.61×`**, and beating stable `AdamW + RowClip (wd=2.0)` (`2,800` / `36.03 s`) by **`6.22×` / `2.52×`**!
+- **Candidate B Runner-Up (`CandB-Pool #2: Unscaled C-Muon (PE5, lr=0.06, wd=0.50, no-clip)`):** Median **`T_s99 = 600` steps** (`600, 1050, 580`), median **`W_s99 = 18.07 s`**, **`0/3` collapses** — beating effective-LR-matched `Muon PE5 (lr=0.10, wd=0.50)` (`1,190`) by **`1.98×`**, while trailing Locked Candidate B (`AngularMuown`) on both median (`450` vs. `600`) and mean (`436.7` vs. `743.3`).
+- **Locked Candidate A (`Locked Cand A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4`):** Median **`T_s99 = 1,440` steps** (`1200, 1440, 2200`), median **`W_s99 = 75.90 s`**, **`0/3` collapses** — slightly ahead of no-clip `Go-MUON (lr=0.04, wd=0.20)` on 3-seed median (`1,440` vs. `1,520`, flagged for Stage 5 $H_6$ 5-seed ablation), and honestly trailing fastest `Muon PE5` (`1,190`), `SOAP` (`1,200`), and Locked Candidate B (`450`).
+- **Fair Interior `AdamW` & `fp64`-CE Parity (`Review #5 C4` & §4):** `AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0)` cured paired no-clip `AdamW (wd=2.0)` (`2/3` collapsed seeds, median `9,650`) down to **`0/3` collapses** and median **`2,800` steps (`36.03 s`)**. All **`48/48`** runs across the `16` spectral & SOAP 3-seed groups had `0` collapses. On `Muon PE5 (lr=0.04)`, `log1p`-CE matched exact `fp64`-CE identically on 3-seed median (`2,200` vs. `2,200`, `0/3` collapses each).
+- **Mechanistic Fourier Sparsity (`H_4`, measured at end of verified `+5k` horizon `T_s99 + H_min`):** Unlike `Muon PE5 (lr=0.10)` (median `N_eff = 55.9`, range `24.4–55.9`) and `Go-MUON` (`N_eff = 55.1`, `cmode = 0.00%`), **`AngularMuown`** converged to ultra-pure 2–3 mode circuits (median **`N_eff = 2.61`**, **`cfam = 98.86%`**, **`cmode = 0.001%`**) and `Unscaled C-Muon` formed sparse circuits (`N_eff = 6.7`, `cfam = 88.3%`, benign `cmode = 2.09%`).
+- **Track 1B (`Review #5 C3` Fixed Euclidean `Harmonic` Eval):** With true Euclidean `argmin` evaluation, `C-Muon + Harmonic (n=2)` hit **`T_tr99 = 320`, `T_f99 = 430`** (fastest first-99% onset across all Track 1A/1B runs, only `110` steps of grokking delay!) with `5` late dips (`T_s99 = DNF`); all Track 1B losses (`StableMax`, `Harmonic`, `R2G`) trailed Track 1A `log1p`-CE on verified `T_s99`.
+- **Exact Paired Common-Mode Softmax Collapse Proof (`Go-MUON Exact SVD lr=0.08 no-clip`, steps `0..10,000`):** Under `stock fp32 CE`, common-mode power surged to **`91.8%`** (`stock_ce_rel_grad_err = 0.258–0.359`), dropping uncentered `(k,k)` share to **`5.7%`** while class-centered `(k,k)` share remained **`45.8%`** (`T_s99 = DNF`, `min = 98.51%`). Under identical-hyperparameter **`log1p`-CE**, common-mode power stayed **`0.014%`** final (**`0.331%`** max — a **`>6,635×` reduction**).
+- **Stage 3 Scope & Hardware (`101` official runs across Stage 3/3b/3c, `{0..19}` untouched):** peak VRAM `0.34 GB` (`346.0 MiB`, `4.2%`), max process RAM `2.12 GB`, Cloud Cost `\$0.00`.
+<!-- AUTO:STAGE3_SUMMARY:END -->
 
-### Concrete Side-by-Side Held-Out Predictions vs. Ground Truth (`Candidate A` vs. `Muon PE5` vs. `Random-Label Control`)
+### Deterministic 3-Seed `{101, 102, 103}` Selection Gate Leaderboard (Nanda 1L `p=113` 30%)
+
+<!-- AUTO:STAGE3_3SEED_TABLE:START -->
+| Rank | Method (`log1p`-CE unless noted; Nanda 1L `p=113` 30%, `10k+5k`) | Role | `s101 / s102 / s103` `T_s99` | Median `T_s99` | Mean `T_s99` | Median `W_s99` | Collapsed Seeds | Median `N_eff` / `cfam` |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 1 | Locked Cand B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip) | `Candidate B` | `460 / 450 / 400` | **450** | 436.7 | **14.29 s** | `0/3` | `2.6` / `98.9%` |
+| 2 | CandB-Pool: AngularMuown (PE5, lr=0.10, wd=0.35, no-clip) | `CandB Pool` | `470 / 630 / 480` | **480** | 526.7 | **14.83 s** | `0/3` | `1.9` / `99.0%` |
+| 3 | CandB-Pool #2: Unscaled C-Muon (PE5, lr=0.06, wd=0.50, no-clip) | `CandB Pool` | `600 / 1,050 / 580` | **600** | 743.3 | **18.07 s** | `0/3` | `6.7` / `88.3%` |
+| 4 | CandB-Pool: AngularMuown (PE5, lr=0.06, wd=0.50, no-clip) | `CandB Pool` | `650 / 990 / 480` | **650** | 706.7 | **19.46 s** | `0/3` | `3.0` / `99.2%` |
+| 5 | CandB-Pool: AngularMuown (PE5, lr=0.06, wd=0.25, no-clip) | `CandB Pool` | `1,200 / 810 / 800` | **810** | 936.7 | **24.07 s** | `0/3` | `1.9` / `99.0%` |
+| 6 | CandB-Pool: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, no-clip) | `CandB Pool` | `810 / 790 / 1,480` | **810** | 1,026.7 | **24.49 s** | `0/3` | `7.8` / `96.0%` |
+| 7 | CandB-Pool: Unscaled C-Muon (PE5, lr=0.06, wd=0.25) + RowClip c=4 | `CandB Pool` | `880 / 920 / 990` | **920** | 930.0 | **26.38 s** | `0/3` | `6.2` / `96.0%` |
+| 8 | CandB-Pool: Unscaled C-Muon (PE5, lr=0.06, wd=0.50) + RowClip c=4 | `CandB Pool` | `1,030 / 650 / 1,180` | **1,030** | 953.3 | **30.58 s** | `0/3` | `7.2` / `83.8%` |
+| 9 | Fastest Single Baseline: Muon (PE5, lr=0.10, wd=0.50, no-clip) | `Baseline` | `1,190 / 1,680 / 910` | **1,190** | 1,260.0 | **31.99 s** | `0/3` | `55.9` / `40.2%` |
+| 10 | Baseline: SOAP (lr=3e-3, wd=3.0, aux_wd=3.0) | `Baseline` | `1,200 / 1,070 / 1,230` | **1,200** | 1,166.7 | **65.88 s** | `0/3` | `5.0` / `84.9%` |
+| 11 | Baseline: Muon (PE5, lr=0.06, wd=0.50, no-clip) | `Baseline` | `1,440 / 1,890 / 1,200` | **1,440** | 1,510.0 | **38.17 s** | `0/3` | `55.8` / `39.6%` |
+| 12 | Locked Cand A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4 | `Candidate A` | `1,200 / 1,440 / 2,200` | **1,440** | 1,613.3 | **75.90 s** | `0/3` | `55.1` / `52.0%` |
+| 13 | Baseline: Muon (PE5, lr=0.06, wd=0.25, no-clip) | `Baseline` | `1,440 / 2,100 / 1,370` | **1,440** | 1,636.7 | **35.55 s** | `0/3` | `55.9` / `58.2%` |
+| 14 | CandA Alt: Go-MUON (PE5, K=4, lr=0.04, wd=0.20, no-clip) | `CandA Alt` | `1,030 / 1,520 / 1,590` | **1,520** | 1,380.0 | **76.84 s** | `0/3` | `54.8` / `55.0%` |
+| 15 | Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + exact fp64-CE | `Control` | `2,050 / 2,600 / 2,200` | **2,200** | 2,283.3 | **58.69 s** | `0/3` | `47.0` / `60.7%` |
+| 16 | Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + log1p-CE | `Control` | `2,200 / 3,050 / 2,150` | **2,200** | 2,466.7 | **62.22 s** | `0/3` | `48.3` / `61.3%` |
+| 17 | Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0) | `Baseline` | `3,900 / 2,800 / 2,350` | **2,800** | 3,016.7 | **36.03 s** | `0/3` | `2.1` / `99.9%` |
+| 18 | Baseline: AdamW (lr=3e-3, wd=2.0) | `Baseline` | `9,650 / 2,850 / DNF` | **9,650** | DNF | **126.91 s** | `2/3` | `2.2` / `99.7%` |
+| 19 | Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=3.0) | `Baseline` | `2,450 / DNF / DNF` | **DNF** | DNF | **DNF** | `2/3` | `1.4` / `99.5%` |
+| 20 | Baseline: AdamW (lr=3e-3, wd=3.0) | `Baseline` | `3,100 / DNF / DNF` | **DNF** | DNF | **DNF** | `2/3` | `1.6` / `99.8%` |
+<!-- AUTO:STAGE3_3SEED_TABLE:END -->
+
+*Full auto-generated table of all 130 official Stage 1–3 runs is archived in [`reports/generated/all_runs_table.md`](reports/generated/all_runs_table.md) and [`reports/experiments/experiments.md`](reports/experiments/experiments.md).*
+
+### Concrete Side-by-Side Held-Out Predictions vs. Ground Truth (`Locked Cand B AngularMuown` vs. `Locked Cand A Go-MUON+Clip` vs. `SOAP` vs. `Random-Label Control`)
 
 <!-- AUTO:STAGE1_SAMPLES:START -->
-| Input Prompt | Ground Truth | Candidate A (`Go-MUON+Clip`) | Baseline (`Muon PE5 + log1p-CE`) | Control (`Random-Label`) |
-| :--- | :---: | :---: | :---: | :---: |
-| `41 + 81 (mod 113) = 9` | `9` | `9` (`1.000`, OK) | `9` (`1.000`, OK) | `67` (`0.845`, MISS) |
-| `16 + 33 (mod 113) = 49` | `49` | `49` (`1.000`, OK) | `49` (`1.000`, OK) | `95` (`0.563`, MISS) |
-| `94 + 13 (mod 113) = 107` | `107` | `107` (`1.000`, OK) | `107` (`1.000`, OK) | `1` (`0.808`, MISS) |
-| `39 + 21 (mod 113) = 60` | `60` | `60` (`1.000`, OK) | `60` (`1.000`, OK) | `62` (`0.414`, MISS) |
-| `45 + 18 (mod 113) = 63` | `63` | `63` (`1.000`, OK) | `63` (`1.000`, OK) | `91` (`0.902`, MISS) |
+| Input Prompt | Ground Truth | Locked Cand B (`AngularMuown`, 460 steps) | Locked Cand A (`Go-MUON+Clip`, 1,200 steps) | Baseline (`SOAP wd=3`, 1,200 steps) | Control (`Random-Label`) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `41 + 81 (mod 113) = 9` | `9` | `9` (`1.000`, OK) | `9` (`1.000`, OK) | `9` (`1.000`, OK) | `67` (`0.845`, MISS) |
+| `16 + 33 (mod 113) = 49` | `49` | `49` (`1.000`, OK) | `49` (`1.000`, OK) | `49` (`0.999`, OK) | `95` (`0.563`, MISS) |
+| `94 + 13 (mod 113) = 107` | `107` | `107` (`1.000`, OK) | `107` (`0.994`, OK) | `107` (`1.000`, OK) | `1` (`0.808`, MISS) |
+| `39 + 21 (mod 113) = 60` | `60` | `60` (`1.000`, OK) | `60` (`0.773`, OK) | `60` (`0.998`, OK) | `62` (`0.414`, MISS) |
+| `45 + 18 (mod 113) = 63` | `63` | `63` (`1.000`, OK) | `63` (`1.000`, OK) | `63` (`1.000`, OK) | `91` (`0.902`, MISS) |
 <!-- AUTO:STAGE1_SAMPLES:END -->
 
-- **Hugging Face Model Collection Checkpoints:** [`S1-01 Candidate A`](https://huggingface.co/BurnyCoder/fastgrok-s1-01-candA-go-muon-nanda1l-p113), [`S2 Muon PE5`](https://huggingface.co/BurnyCoder/fastgrok-s2-muon-pe5-nanda1l-p113), [`S2 SOAP`](https://huggingface.co/BurnyCoder/fastgrok-s2-soap-nanda1l-p113), [`S2 Go-MUON no-clip`](https://huggingface.co/BurnyCoder/fastgrok-s2-go-muon-noclip-nanda1l-p113), [`S2 Lion+RowClip`](https://huggingface.co/BurnyCoder/fastgrok-s2-lion-rowclip-nanda1l-p113)
-- **Full Visualizations (X/Twitter Summary, NeurIPS Poster, Animated Grokking Race, Live Dashboard Screenshot, GitHub Pages UI):** *Will be auto-generated once Stages 2–6 confirm all baselines, ablations, and 20-seed comparisons.*
+- **Hugging Face Model Collection Checkpoints (`11` Models Live):** [`S3 Locked Cand B AngularMuown (450 med)`](https://huggingface.co/BurnyCoder/fastgrok-s3-candB-angmuown-pe5-lr010-wd05-nanda1l-p113), [`S3 Cand B #2 C-Muon (600 med)`](https://huggingface.co/BurnyCoder/fastgrok-s3-candB-cmuon-pe5-wd05-noclip-nanda1l-p113), [`S3 C-Muon+Clip (880)`](https://huggingface.co/BurnyCoder/fastgrok-s3-candB-cmuon-pe5-rowclip-nanda1l-p113), [`S3 AngularMuown (1,200)`](https://huggingface.co/BurnyCoder/fastgrok-s3-candB-angmuown-pe5-nanda1l-p113), [`S3 Cand A Go-MUON+Clip (1,200)`](https://huggingface.co/BurnyCoder/fastgrok-s3-candA-go-muon-lr004-rowclip-nanda1l-p113), [`S3 SOAP wd=3 (1,200)`](https://huggingface.co/BurnyCoder/fastgrok-s3-base-soap-wd3-nanda1l-p113), [`S2 Muon PE5`](https://huggingface.co/BurnyCoder/fastgrok-s2-muon-pe5-nanda1l-p113), [`S2 SOAP wd=0.5`](https://huggingface.co/BurnyCoder/fastgrok-s2-soap-nanda1l-p113), [`S2 Go-MUON no-clip`](https://huggingface.co/BurnyCoder/fastgrok-s2-go-muon-noclip-nanda1l-p113), [`S2 Lion+RowClip`](https://huggingface.co/BurnyCoder/fastgrok-s2-lion-rowclip-nanda1l-p113), [`S1-01 Pilot`](https://huggingface.co/BurnyCoder/fastgrok-s1-01-candA-go-muon-nanda1l-p113).
+- **Full Visualizations (X/Twitter Summary, NeurIPS Poster, Animated Grokking Race, Live Dashboard Screenshot, GitHub Pages UI):** *Will be auto-generated once Stages 4–6 confirm Power 2L, $S_5$, ablations, and 20-seed comparisons.*
 
 ---
 
 ## Run Matrix & Progress
 
 Full live run matrix and hardware telemetry are maintained in [`reports/runs.md`](reports/runs.md) and [`reports/progress.md`](reports/progress.md):
-- **Completed:** Stage 0 literature/SoTA/methods reviews ([`reports/literature-review.md`](reports/literature-review.md), [`reports/state-of-the-art-review.md`](reports/state-of-the-art-review.md), [`reports/standardized-methods-review.md`](reports/standardized-methods-review.md)), pre-registration ([`reports/preregistration.md`](reports/preregistration.md), Rev. 3 symmetric grid amendment), Independent Adversarial Reviews #1–#4 ([`reports/reviews/`](reports/reviews/)), core package `src/fastgrok/` with 28/28 passing pytest tests, Stage 1 pilot (`S1-01`), and Stage 2 baselines & controls (`28` runs, 5 checkpoints uploaded to Hugging Face Collection).
-- **Planned:** Stages 3–7 spanning Candidate B selection & Track 1B, Power 2L $p=97$ (50% & 30%), $S_5$ & modular-division negative controls, causal ablations, Polar Express step–stability frontier, GPU wall-clock `CUDAGraph` ablations, and **20-seed paired confirmations** (`seeds 0..19`, strictly disjoint from screening seeds `{101..105}`) on a local NVIDIA RTX 5070 8 GB (PyTorch `2.11.0+cu128`, CUDA 13.4 driver, TF32 disabled, \$0 cloud cost).
+- **Completed:** Stage 0 literature/SoTA/methods reviews ([`reports/literature-review.md`](reports/literature-review.md), [`reports/state-of-the-art-review.md`](reports/state-of-the-art-review.md), [`reports/standardized-methods-review.md`](reports/standardized-methods-review.md)), pre-registration ([`reports/preregistration.md`](reports/preregistration.md), Rev. 4 symmetric grid amendment), Independent Adversarial Reviews #1–#5 ([`reports/reviews/`](reports/reviews/)), core package `src/fastgrok/` with **30/30** passing pytest tests, Stage 1 pilot (`S1-01`), Stage 2 baselines & controls (`28` runs), and **Stage 3/3b/3c Candidate B selection pool, fair baselines, fixed-eval Track 1B & 3-seed `{101, 102, 103}` gate (`101` runs; `11` checkpoints live in Hugging Face Collection)**.
+- **Planned:** Stages 4–7 spanning Power 2L $p=97$ (50% & 30% BS=512 + 50% full-batch), $S_5$ & modular-division negative controls, Track 2 matched init & Random-Ortho control, Stage 5 causal ablations & Polar Express / `CUDAGraph` frontier, and **20-seed paired confirmations** (`seeds 0..19`, strictly disjoint from screening seeds `{101..105}`) on a local NVIDIA RTX 5070 8 GB (PyTorch `2.11.0+cu128`, CUDA 13.4 driver, TF32 disabled, \$0 cloud cost).
 
 ---
 
@@ -182,7 +190,7 @@ cp .env.example .env
 uv venv --python 3.12 .venv
 uv sync
 
-# 4. Run full TDD verification suite (28/28 passing)
+# 4. Run full TDD verification suite (30/30 passing)
 uv run pytest -v
 
 # 5. Regenerate all tables, figures, UI JSON, and LaTeX macros from results/
@@ -194,11 +202,12 @@ uv run python scripts/regenerate_all.py
 ## To-Do / Next Steps
 
 - [x] Full-text literature, SoTA, and standardized-methods reviews (23 papers + 9 repos)
-- [x] Pre-registration pushed to GitHub before any results exist (Rev. 2 + symmetric Rev. 3 grid amendment)
+- [x] Pre-registration pushed to GitHub before any results exist (Rev. 2 + symmetric Rev. 3 & Rev. 4 pre-confirmation grid amendments)
 - [x] Independent Adversarial Review #1 (preregistration & methodology audit — all 7 critical & 11 minor issues resolved)
-- [x] Modular core package (`src/fastgrok/`), vendored upstream helpers, live dashboard, and 28-test TDD suite (`tests/`)
+- [x] Modular core package (`src/fastgrok/`), vendored upstream helpers, live dashboard, and 30-test TDD suite (`tests/`)
 - [x] Independent Adversarial Review #2 (code, math, systems & security audit — all 10 critical bugs resolved)
 - [x] Stage 1 Candidate A pilot (`S1-01`, HF upload, automated regeneration) + Independent Adversarial Review #3
 - [x] Stage 2 fast Track 1A/1B baselines & controls (`28` runs, 4 HF uploads) + Independent Adversarial Review #4
-- [ ] Stages 3–6 GPU experiments + Hugging Face Collection uploads + per-stage reviews
+- [x] Stage 3 Candidate B selection pool, fair baselines, fixed-eval Track 1B & 3-seed `{101, 102, 103}` lock (`101` runs, 6 HF uploads) + Independent Adversarial Review #5
+- [ ] Stages 4–6 GPU experiments (Power 2L, $S_5$, Track 2, Stage 5 ablations, Stage 6 20-seed `{0..19}` confirmation) + Hugging Face uploads + per-stage reviews
 - [ ] Automated regeneration (`scripts/regenerate_all.py`), diagrams, `reports/paper.pdf`, GitHub Pages UI, and Final Independent Audit

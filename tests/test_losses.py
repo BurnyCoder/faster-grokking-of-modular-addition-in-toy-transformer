@@ -133,3 +133,41 @@ def test_review2_stablemax_at_one_and_accurate_ce_cudagraph():
         torch.cuda.synchronize(device)
         assert abs(float(l_cap.item()) - float(l_ref.item())) < 1e-5
         assert torch.allclose(z_g.grad, g_ref, atol=1e-5)
+
+
+def test_review5_harmonic_prediction_logits_uses_euclidean_argmin():
+    """Review #5 C3: Harmonic Loss must evaluate via Euclidean argmin ||w_c - h||_2, not dot-product W_U h."""
+    from fastgrok.config import LossConfig
+    from fastgrok.losses import harmonic_logits, predict_logits
+    from fastgrok.models import ForwardAux
+
+    # Construct h = [1.0, 0.0], class 0 at [1.01, 0.0] (closest in L2!), class 1 at [10.0, 0.0] (largest dot product!).
+    h = torch.tensor([[1.0, 0.0]], dtype=torch.float32)
+    w = torch.tensor([[1.01, 0.0], [10.0, 0.0]], dtype=torch.float32)
+
+    class _DummyHarmonicModel:
+        def readout_weight(self) -> torch.Tensor:
+            return w
+
+        def __call__(self, _x: torch.Tensor, return_aux: bool = False):
+            dot_lg = h @ w.T
+            if return_aux:
+                return dot_lg, ForwardAux(final_hidden=h, value_vectors=h.unsqueeze(1))
+            return dot_lg
+
+    dummy = _DummyHarmonicModel()
+    dot_pred = int(predict_logits(dummy, torch.zeros((1, 2), dtype=torch.long), LossConfig(name="log1p_ce")).argmax(-1).item())
+    harm_lg = predict_logits(dummy, torch.zeros((1, 2), dtype=torch.long), LossConfig(name="harmonic", harmonic_exponent=2.0))
+    harm_pred = int(harm_lg.argmax(-1).item())
+    assert dot_pred == 1  # dot-product wrongly picks large-norm class 1!
+    assert harm_pred == 0  # Euclidean Harmonic argmin correctly picks closest class 0!
+    assert torch.allclose(harm_lg, harmonic_logits(h, w, exponent=2.0))
+
+    # Also verify directly on real NandaTransformer & PowerTransformer models (no attribute mismatch!).
+    from fastgrok.config import ModelConfig
+    from fastgrok.models import build_model
+
+    m_nanda = build_model(ModelConfig(name="nanda_1l"), vocab_size=24, num_classes=23, seq_len=3, device=torch.device("cpu"))
+    m_power = build_model(ModelConfig(name="power_2l"), vocab_size=25, num_classes=25, seq_len=4, device=torch.device("cpu"))
+    assert predict_logits(m_nanda, torch.zeros((2, 3), dtype=torch.long), LossConfig(name="harmonic")).shape == (2, 23)
+    assert predict_logits(m_power, torch.zeros((2, 4), dtype=torch.long), LossConfig(name="harmonic")).shape == (2, 25)

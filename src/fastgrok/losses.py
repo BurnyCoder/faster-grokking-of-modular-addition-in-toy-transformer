@@ -17,7 +17,7 @@ Global context:
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 import torch
 import torch.nn.functional as F
@@ -85,6 +85,56 @@ def stablemax_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torc
     return -log_probs.gather(dim=-1, index=targets.unsqueeze(-1)).mean()
 
 
+def harmonic_logits(
+    final_hidden: torch.Tensor,
+    readout_weight: torch.Tensor,
+    exponent: float = 1.0,
+    eps: float = 1e-8,
+) -> torch.Tensor:
+    """Compute Harmonic Loss Euclidean-distance log-probabilities `-n * log(||w_c - x||_2)`.
+
+    Local explanation:
+        Matches Baek, Liu, Tyagi, & Tegmark (2025, arXiv:2502.01628 Eq. 2) so that
+        `argmax_c harmonic_logits == argmin_c ||w_c - x||_2` even when unnormalized
+        readout rows have unequal L2 norms (Adversarial Review #5 C3).
+    """
+    dists = torch.cdist(final_hidden, readout_weight, p=2.0).clamp(min=eps)
+    return -exponent * torch.log(dists)
+
+
+def get_readout_weight(model: Any) -> torch.Tensor:
+    """Extract output readout matrix `(C, D)` from Nanda (`unembed`) or Power (`head`) models."""
+    if hasattr(model, "unembed"):
+        return model.unembed.weight
+    if hasattr(model, "head"):
+        return model.head.weight
+    if hasattr(model, "readout_weight"):
+        return model.readout_weight()
+    raise AttributeError(f"Model {type(model).__name__} exposes no unembed/head readout weight")
+
+
+def predict_logits(
+    model: Any,
+    x: torch.Tensor,
+    loss_cfg: Optional[LossConfig] = None,
+) -> torch.Tensor:
+    """Return loss-consistent decision logits for evaluation, sampling, and DFT diagnostics.
+
+    Local explanation:
+        For `harmonic` loss, returns Euclidean-distance logits `-n * log(||w_c - h||_2)`
+        rather than dot-product logits `W_U h` (Review #5 C3); for all other losses,
+        returns standard `model(x)` logits identically.
+    """
+    if loss_cfg is not None and loss_cfg.name == "harmonic":
+        _, aux = model(x, return_aux=True)
+        return harmonic_logits(
+            aux.final_hidden,
+            get_readout_weight(model),
+            exponent=loss_cfg.harmonic_exponent,
+        )
+    return model(x)
+
+
 def harmonic_loss(
     final_hidden: torch.Tensor,
     readout_weight: torch.Tensor,
@@ -102,9 +152,7 @@ def harmonic_loss(
         Implements Eq. (2) of Baek, Liu, Tyagi, & Tegmark (2025, arXiv:2502.01628) in
         log-space for numerical stability.
     """
-    # Compute pairwise Euclidean distances (B, C) stably via torch.cdist.
-    dists = torch.cdist(final_hidden, readout_weight, p=2.0).clamp(min=eps)
-    log_neg_power = -exponent * torch.log(dists)
+    log_neg_power = harmonic_logits(final_hidden, readout_weight, exponent=exponent, eps=eps)
     return accurate_cross_entropy(log_neg_power, targets)
 
 
