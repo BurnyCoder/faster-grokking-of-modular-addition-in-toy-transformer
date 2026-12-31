@@ -55,3 +55,17 @@ def test_endpoint_coverage_and_prefix_decisions():
             passed = [c >= .95 * row["n"] for c in prefix["correct"]]
             assert prefix["first"] == (passed.index(True) + 1 if any(passed) else None)
             assert prefix["falls_after_pass"] == any(a and not b for a,b in zip(passed, passed[1:]))
+
+
+def test_generated_cards_match_published_text_and_pinned_revisions():
+    """Detect card drift in a fresh checkout without a network or local weights."""
+    from hashlib import sha256
+    from scripts.upload_hf import build_model_card
+
+    sources = {r["id"]: r["source"] for r in json.loads(read("docs/data/audit.json"))["runs"]}
+    report = read("reports/generated/endpoints.md")
+    for model in json.loads(read("reports/generated/hub.json")):
+        raw = json.loads(read(sources[model["id"]]))
+        card = build_model_card(raw, model["repo"])
+        assert sha256(card.encode("utf-8")).hexdigest() == model["card_sha256"]
+        assert model["revision"] in report

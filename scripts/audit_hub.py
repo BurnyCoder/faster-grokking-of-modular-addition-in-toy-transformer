@@ -37,9 +37,12 @@ def checked_artifacts(repo, lookup):
         side[k] != raw[k] for k in ("run_id","config","eval_history","stability")
     ):
         raise ValueError(f"Metadata mismatch for {repo}")
-    old = fetch("README.md").read_text("utf8")
+    # Hash the bytes at this exact Hub revision so offline tests can detect
+    # changes to the card generator even when the weights stay identical.
+    old = fetch("README.md").read_bytes()
     new = build_model_card(raw, repo)
-    return dict(repo=repo,id=rid,sha256=digest,revision=meta.sha,card_matches=old==new), new
+    return dict(repo=repo, id=rid, sha256=digest, revision=meta.sha,
+                card_sha256=sha256(old).hexdigest(), card_matches=old == new.encode("utf8")), new
 
 
 def main():
