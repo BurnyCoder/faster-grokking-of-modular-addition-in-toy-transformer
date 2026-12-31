@@ -97,6 +97,7 @@ class Study:
                          for r in self.rows.values())
         self.horizon = self.cells["B"][0]["horizon"]
         self.endpoint_data = json.loads((ROOT / "results/audit/endpoints.json").read_bytes())
+        self.fourier_check = self.check_prefixes()
         # A nonfinite loss invalidates later predictions even if argmax still returns a class.
         bad = self.cells["OF"][0]
         history = self.raw("OF")["eval_history"]
@@ -110,6 +111,39 @@ class Study:
         self.failure_message = (f"OrthoGrad + SGD (rate {lr:g}, seed {bad['seed']}) recorded NaN "
                                 f"on both losses from step {self.failure:,}. This numerical failure "
                                 "invalidates its final predictions.")
+
+    def check_prefixes(self):
+        """Recompute first passes and reversals from the independent CPU count sequences."""
+        results = json.loads((ROOT / "results/audit/fourier.json").read_bytes())
+        expected = {
+            r["id"]: r["test"]["n"] for r in self.endpoint_data["checkpoints"]
+            if self.rows[r["id"]]["task"].startswith("mod_add")
+        }
+        if len(results) != len(expected) or {r["id"]: r["n"] for r in results} != expected:
+            raise ValueError("Check coverage and denominators of the Fourier recomputation")
+        falls = {}
+        for r in results:
+            for key in ("numeric_classes", "all_classes"):
+                counts = r[key]["correct"]
+                if len(counts) != self.rows[r["id"]]["modulus"] // 2:
+                    raise ValueError(f"Incomplete Fourier prefixes for {r['id']}")
+                passed = [100 * value >= 95 * r["n"] for value in counts]
+                first = next((i + 1 for i, hit in enumerate(passed) if hit), None)
+                if first != r["archived"] or first != r[key]["first"]:
+                    raise ValueError(f"Fourier threshold disagreement for {r['id']} ({key})")
+                for i in range(1, len(passed)):
+                    if passed[i - 1] and not passed[i]:
+                        falls.setdefault(r["id"], (i, counts[i - 1] / r["n"], counts[i] / r["n"]))
+        if set(falls) != {"S2-02_grokfast_ema_lr3e-3_wd3.0_s101"}:
+            raise ValueError("Revisit the example of nonmonotone Fourier accuracy")
+        i, before, after = next(iter(falls.values()))
+        hits = sum(r["archived"] is not None for r in results)
+        return (f"All {len(results)} saved addition checkpoints agreed with the archive on whether "
+                f"any prefix reached 95% and, in the {hits} that did, the first such length (K95). "
+                f"In {len(falls)} case (Grokfast), accuracy fell from "
+                f"{before:.2%} at {i} pairs to {after:.2%} at {i + 1}. "
+                "The pass criterion is therefore nonmonotone, so binary search can miss the first "
+                "pass. Intermediate training states remain unchecked.")
 
     @lru_cache(maxsize=None)
     def raw(self, label, i=0):
@@ -564,11 +598,15 @@ def examples(p,d):
     p.cap("Medians across the same runs as Table 3. The endpoints have different training durations. "
           "Scores are uncentered. Adding a common score to all classes can change this statistic "
           "while leaving the model predictions unchanged.")
-    p.p("The diagonal projection including the constant term averages across pairs with the "
-        "same answer [3]. It can reveal a sum rule in a memorizer by mixing training and held-out "
-        "scores. Historical adaptive prefix lengths also assumed monotonic accuracy as frequencies "
-        "were added. Neither these lengths nor a high terminal share identifies an internal "
-        "algorithm. That requires time-matched comparisons and interventions [2].")
+    p.p("Keeping the diagonal and constant term averages scores across pairs with the same "
+        "answer [3]. This mixes training and held-out scores. A memorizer can then appear to use "
+        "a sum rule. Identifying a mechanism requires time-matched interventions [2].")
+    p.p("In a " + link(f"{REPO}/blob/main/reports/audit-protocol.md", "post hoc check") +
+        ", we summed scores by answer and ranked conjugate frequency pairs by power. We "
+        + link(f"{REPO}/blob/main/scripts/check_fourier.py", "tested every prefix") +
+        " with the constant term, using numeric classes and the full vocabulary. Both gave the same "
+        + link(f"{REPO}/blob/main/results/audit/fourier.json", "result") + ". "
+        + d.fourier_check, 9.5)
 
 
 
@@ -781,6 +819,9 @@ def main():
         f"{len(d.endpoint_data['splits'])} splits and {len(d.endpoint_data['checkpoints'])} saved "
         "checkpoints. See §8.3 for accuracy on inputs whose reversal was also held out and the "
         "[paired comparisons](generated/paired.md) for seed-level uncertainty.\n\n"
+        "A [post hoc Fourier check](../results/audit/fourier.json) added frequency pairs in order "
+        "of decreasing power, testing projected accuracy after each addition with numeric classes "
+        f"and the full vocabulary. {d.fourier_check}\n\n"
         "The same seeds informed selection and evaluation. Historical monitoring could miss brief "
         "failures and the two-layer model differs from the original Power and Grokfast implementations. "
         "The registered confirmation, causal and systems claims remain unresolved.\n\n"

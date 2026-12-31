@@ -25,9 +25,14 @@ The build regenerates the screening tables, curves, website data, images, animat
 
 ```powershell
 & $py scripts/check_endpoints.py --public
+& $py scripts/check_fourier.py --public
 ```
 
-The [Hub manifest](../reports/generated/hub.json) pins one model revision and weight digest per public result. This command downloads those weights to the ignored local cache, reconstructs all splits, checks sample labels and writes a new CPU measurement to `build/public-check.json`. Compare the per-run correct counts with [the audit evidence](../results/audit/endpoints.json). The larger local set includes additional unpublished checkpoints. To check a local copy use `checkpoints/<stage>/<run_id>.pt` and its matching `.meta.json` then run the same command without `--public`. It writes a new local audit measurement. Preserve previous measurements before replacing files. Missing private files do not affect curve reconstruction. The [Hub comparison](../scripts/audit_hub.py) is read-only by default and checks the current collection, which may change after this release.
+The [Hub manifest](../reports/generated/hub.json) pins one model revision and weight digest per public result. The first command downloads those weights to the ignored local cache, reconstructs all splits, checks sample labels and writes a new CPU measurement to `build/public-check.json`. Compare the per-run correct counts with [the audit evidence](../results/audit/endpoints.json). The larger local set includes additional unpublished checkpoints. To check a local copy use `checkpoints/<stage>/<run_id>.pt` and its matching `.meta.json` then run the same command without `--public`. It writes a new local audit measurement. Preserve previous measurements before replacing files. Missing private files do not affect curve reconstruction. The [Hub comparison](../scripts/audit_hub.py) is read-only by default and checks the current collection, which may change after this release.
+
+The second command independently sums model logits by modular sum and reconstructs every Fourier prefix. Compare `build/public-fourier.json` with the corresponding entries in [fourier.json](../results/audit/fourier.json). The [checkpoint ledger](../reports/generated/endpoints.md) identifies every eligible model. The default `scripts/check_fourier.py` requires all locally retained addition checkpoints listed in the endpoint evidence and replaces the local measurement. Public checks do not modify that evidence. Neither command retrains a model.
+
+The historical [failed SGD record](../results/stage3/S3-00_base_orthograd_sgd_lr0.1_mom0.9_s101.json) contains nonstandard NaN tokens. Use the [strict JSON index](data/audit.json) for downstream tools. Preserve the original file for provenance. New nonfinite runs exit with an error and write diagnostics under `<results_dir>/failed_attempts/<stage>/`. The stage runner can finish independent settings before returning nonzero.
 
 ## Explore and monitor
 
@@ -41,7 +46,7 @@ Open [the dashboard](http://127.0.0.1:8777/) or [the replay](http://127.0.0.1:87
 
 ## Plan a new experiment
 
-Read the [registration](../reports/preregistration.md), [matrix](../reports/runs.md) and [technical differences](../reports/reviews/technical-audit.md) before training. Each original result JSON contains its own complete `config` object. Copy just this object to an experiment file, choose a fresh run ID, specify the model variant and device, and change output directories so the original archive stays intact. The optional [environment template](../.env.example) contains defaults. Do not commit credentials.
+Read the [registration](../reports/preregistration.md), [matrix](../reports/runs.md) and [technical differences](../reports/reviews/technical-audit.md) before training. Each original result JSON contains its own complete `config` object. Copy just this object to an experiment file, choose a fresh run ID, specify the model variant and device, and change output directories so the original archive stays intact. The optional [environment template](../.env.example) lists environment settings. Set the device, precision and the three paths `train.results_dir`, `train.log_dir` and `train.checkpoint_dir` explicitly in the config. The [pipeline](../src/fastgrok/pipeline.py) does not merge the returned environment defaults into the supplied config. Do not commit credentials.
 
 The single-run entry point is `python scripts/run_experiment.py --config experiment.json --dashboard-url http://127.0.0.1:8777`. The stage runner in [scripts/run_stage.py](../scripts/run_stage.py) encodes the development grids. It skips existing IDs by default. A future confirmatory run needs a separately frozen manifest. Never use a partial historical run as evidence for the corrected measurement protocol. The new checkpoint stream state allows continuation tests on CPU. Older weights alone cannot restore the original minibatch sequence.
 
