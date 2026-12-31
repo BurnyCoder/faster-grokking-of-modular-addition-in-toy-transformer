@@ -11,3 +11,7 @@ The archive at [6e787db](https://github.com/BurnyCoder/faster-grokking-of-modula
 * Evaluate H1–H6 against their own gates. A skipped experiment is untested. Distinguish algorithm performance from systems speed, delayed generalization from an early crossing and association from a causal intervention. Keep original results and dates. Correct derived artifacts and explicitly label any material affected by a code defect.
 
 The [NeurIPS checklist](https://neurips.cc/public/guides/PaperChecklist), [SciPy signed-rank notes](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.wilcoxon.html), [exact binomial intervals](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats._result_classes.BinomTestResult.proportion_ci.html) and [PyTorch reproducibility notes](https://docs.pytorch.org/docs/stable/notes/randomness.html) guide interpretation. The sign check is an audit addition. The planned signed-rank test with Holm correction remains reserved for confirmation.
+
+## Diagnostic addendum after endpoint scoring
+
+The original K95 search assumed monotone accuracy. At every retained addition endpoint, independently sum logits by modular sum and test every ranked Fourier prefix. Compare the first qualifying prefix under the historical numeric classes and the full model vocabulary. Record every count. A single disagreement is sufficient to reject exact endpoint agreement. Even complete agreement at retained endpoints would leave historical intermediate states unverified. This post-hoc check does not change the primary outcome.
