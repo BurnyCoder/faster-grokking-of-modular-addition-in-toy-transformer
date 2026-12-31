@@ -19,6 +19,8 @@ const regime = r => taskNames[r.task] + (r.task === "s5_power" ? "" : " mod "+r.
 const track = r => (r.track === "control" ? "Control" : "Track "+r.track) + " · " +
                    fmt(r.search) + " + " + fmt(r.horizon);
 const nameFor = r => ["B · Angular variant","Muon","A · Go-MUON + clip","AdamW"][r.focus] ?? r.name;
+const chosenName = r => selected.filter(s=>nameFor(s)===nameFor(r)).length > 1 ?
+    nameFor(r)+" · "+(selected.indexOf(r)+1) : nameFor(r);
 const setup = r => "lr "+r.lr+" · wd "+r.wd+(r.clip ? " · clip "+r.clip : " · no clip");
 const focus = RUNS.filter(r => r.focus != null).sort((a,b) => a.focus-b.focus || a.seed-b.seed);
 const profile = focus.find(r=>r.diagnostics);
@@ -157,7 +159,7 @@ function chart() {
     tip.innerHTML="<b>Nearest recorded evaluation</b>"+selected.map((r,i)=>{
       if (step>r.steps) return "";
       const t=r.curves.filter(v=>v[0]<=frame).reduce((a,b)=>Math.abs(a[0]-step)<=Math.abs(b[0]-step)?a:b);
-      return tipDot(colors[i])+escapeHTML(nameFor(r))+" · "+fmt(t[0])+" → "+(valid(t[metric])?(loss?t[metric].toExponential(2):percent(t[metric],2)):"—");
+      return tipDot(colors[i])+escapeHTML(chosenName(r))+" · "+fmt(t[0])+" → "+(valid(t[metric])?(loss?t[metric].toExponential(2):percent(t[metric],2)):"—");
     }).filter(Boolean).join("<br>");
     tip.style.left=Math.max(0,px+tip.offsetWidth+10>w?px-tip.offsetWidth-8:px+8)+"px";
     tip.style.top="35px";
@@ -167,7 +169,8 @@ function chart() {
   $("metricTitle").textContent=$("metric").selectedOptions[0].textContent;
   $("early").setAttribute("aria-pressed",early);
   $("full").setAttribute("aria-pressed",!early);
-  $("chartnote").textContent=(loss ? "Evaluation loss uses float64 cross-entropy on decision logits. Nonpositive values are omitted from this logarithmic view. " : "")+
+  const failure=selected.filter(r=>r.failedAt!=null).map(r=>"Numerical failure for "+chosenName(r)+" at step "+fmt(r.failedAt)+". Curves stop before the nonfinite loss. The run remains DNF and its final predictions are invalid. ").join("");
+  $("chartnote").textContent=failure+(loss ? "Evaluation loss uses float64 cross-entropy on decision logits. Nonpositive values are omitted from this logarithmic view. " : "")+
     "Lines join recorded evaluations. "+(early && limit < maxStep?"Showing the first "+fmt(limit)+" steps. Choose Full run to check later drops. ":"Traces end at the last recorded step. ")+
     "The side panel always reports the full outcome. Hover for values.";
 }
@@ -176,20 +179,22 @@ function update(notice="") {
   stop(); $("position").value=1000;
   const first=selected[0];
   $("criterion").textContent="Find a start by step "+fmt(first.search)+". Require ≥99% at every evaluation for "+fmt(first.horizon)+" more steps.";
-  $("legend").innerHTML=selected.map((r,i)=>'<div class="entry"><span>'+tipDot(colors[i])+escapeHTML(nameFor(r))+
+  $("legend").innerHTML=selected.map((r,i)=>'<div class="entry"><span>'+tipDot(colors[i])+escapeHTML(chosenName(r))+
     '<small>'+setup(r)+'</small></span><b>'+mark(r)+'</b></div>').join("");
   const allSeeds=seeds(pool);
   $("spread").innerHTML=table(["Configuration",...allSeeds.map(s=>"Seed "+s),"Median steps"],selected.map((r,i)=>{
     const matches=allSeeds.map(seed=>seed===r.seed?r:pool.find(q=>q.seed===seed && q.group===r.group));
-    return [tipDot(colors[i])+escapeHTML(nameFor(r))+"<small>"+setup(r)+" · "+escapeHTML(r.loss)+"</small>",
-      ...matches.map(mark),median(matches.map(q=>q?.sustained))];
+    const observed=matches.filter(Boolean);
+    return [tipDot(colors[i])+escapeHTML(chosenName(r))+"<small>"+setup(r)+" · "+escapeHTML(r.loss)+"</small>",
+      ...matches.map(mark),median(observed.map(q=>q.sustained))+"<small>n = "+observed.length+"</small>"];
   }));
   $("examplesNote").textContent="Final recorded outputs on the first "+first.examples.length+" held-out pairs for seed "+first.seed+
       ". A cross marks a wrong prediction. "+(first.task==="s5_power" ? "The input pair a, b applies a first, then b. Raw historical labels reversed the composition symbol." : "These examples illustrate the task. The accuracy curve uses the full held-out set.");
-  $("predictions").innerHTML=table(["Problem","Target",...selected.map((r,i)=>tipDot(colors[i])+escapeHTML(nameFor(r)))],
+  $("predictions").innerHTML=table(["Problem","Target",...selected.map((r,i)=>tipDot(colors[i])+escapeHTML(chosenName(r)))],
     first.examples.map(([prompt,truth],j)=>[escapeHTML(prompt),truth,...selected.map(r=>{
       const sample=r.examples[j];
       if (!sample || sample[0]!==prompt || sample[1]!==truth) return "—";
+      if (sample[2]==null) return '<span class="miss">Invalid</span>';
       return sample[2]===truth ? sample[2] : '<span class="miss">'+sample[2]+' ×</span>';
     })]));
   chart(); records(notice);
@@ -197,14 +202,14 @@ function update(notice="") {
 function records(notice="") {
   const term=$("query").value.toLowerCase(), mode=$("outcome").value, key=$("sort").value;
   const rows=available.filter(r=>(r.id+" "+r.method+" "+r.name+" "+r.loss).toLowerCase().includes(term) &&
-     (!mode || (mode==="drop"?r.collapse>0:mode==="yes"?!isMiss(r):isMiss(r))));
+     (!mode || (mode==="invalid"?r.failedAt!=null:mode==="drop"?r.collapse>0:mode==="yes"?!isMiss(r):isMiss(r))));
   rows.sort((a,b)=>key==="id"?a.id.localeCompare(b.id):key==="collapse"?b.collapse-a.collapse:
     (a[key]??Infinity)-(b[key]??Infinity));
   $("status").textContent=notice+rows.length+" of "+available.length+" runs match. "+selected.length+" selected.";
   $("records").innerHTML=table(["Include · run ID","Train","First","Sustained","Drops","Final test","Seconds"],rows.map(r=>[
     '<label><input type="checkbox" value="'+escapeHTML(r.id)+'" '+(selected.includes(r)?"checked":"")+'>'+
     escapeHTML(nameFor(r)+" / "+setup(r)+" / "+r.loss)+'</label><a href="'+repo+escapeHTML(r.source)+'">'+escapeHTML(r.id)+' ↗</a>',
-    fmt(r.train),fmt(r.first),mark(r),fmt(r.collapse),percent(r.final,2),r.wall==null?"—":r.wall.toFixed(2)
+    fmt(r.train),fmt(r.first),mark(r),fmt(r.collapse),r.failedAt!=null?'<span class="miss">Failed at '+fmt(r.failedAt)+'</span>':percent(r.final,2),r.wall==null?"—":r.wall.toFixed(2)
   ]));
   $("records").querySelectorAll("input").forEach(box=>{
     box.closest("tr").dataset.selected=box.checked;

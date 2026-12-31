@@ -31,7 +31,7 @@ DISPLAY = {
 }
 
 
-def example(s):
+def example(s, failed):
     """Keep the target out of the prompt. S5 labels are b[a], meaning b after a."""
     prompt = s["prompt"].rsplit(" = ", 1)[0]
     if "perm[" in prompt:
@@ -39,7 +39,27 @@ def example(s):
         first, second = re.findall(r"perm\[(\d+)\]", prompt)
         prompt = f"perm[{first}] then perm[{second}]"
     assert s["correct"] == (s["prediction"] == s["ground_truth"])
-    return [prompt, s["ground_truth"], s["prediction"]]
+    invalid = failed or any(not math.isfinite(rank["prob"]) for rank in s["top3"])
+    return [prompt, s["ground_truth"], None if invalid else s["prediction"]]
+
+
+def display_name(cfg):
+    """Distinguish settings that share the same optimizer name and learning rate."""
+    opt, loss = cfg["optimizer"], cfg["loss"]
+    parts = [DISPLAY.get(opt["name"], opt["name"])]
+    if opt["name"] == "go_muon" and opt["polar_method"] == "svd":
+        parts.append("SVD")
+    if opt["name"] == "grokfast_ema":
+        parts.append(f"α {opt['grokfast_alpha']:g}, λ {opt['grokfast_lamb']:g}")
+    if opt["use_orthograd_interface"]:
+        parts.append("OrthoGrad")
+    if loss["name"] == "harmonic":
+        parts.append(f"harmonic n={loss['harmonic_exponent']:g}")
+    elif loss["name"] != "log1p_ce":
+        parts.append(loss["name"].replace("_", " "))
+    if "_centered_" in cfg["run_id"]:
+        parts.append("centered diagnostic")
+    return " · ".join(parts)
 
 
 def compact(row, raw):
@@ -54,21 +74,30 @@ def compact(row, raw):
     assert row["optimizer"] == opt["name"] and row["seed"] == tr["seed"]
     assert row["task"] == task["name"] and row["fraction"] == task["train_fraction"]
     assert row["search"] == tr["search_budget"] and row["horizon"] == tr["stability_horizon"]
-    assert math.isclose(row["final"], raw["eval_history"][-1]["test_acc"], abs_tol=1e-6)
+    if row["final"] is not None:
+        assert math.isclose(row["final"], raw["eval_history"][-1]["test_acc"], abs_tol=1e-6)
     if row["sustained"] is not None:
         assert row["sustained"] <= row["search"]
         assert row["steps"] >= row["sustained"] + row["horizon"]
     # Keep the independent audit's group fingerprint across all publications.
-    rounded = lambda v: float(f"{v:.7g}") if math.isfinite(v) else None
-    curves = [
-        [e["step"], rounded(e["test_acc"]), rounded(e["train_acc"]),
-         rounded(e["test_loss_fp64"]), rounded(e["train_loss_fp64"])]
-        for e in raw["eval_history"]
-    ]
-    return dict(row, name=DISPLAY.get(row["optimizer"], row["optimizer"]),
+    # Argmax still returns an integer when logits contain NaN. Retain the raw
+    # run and its DNF but end all curves before the first nonfinite evaluation.
+    curves, failed_at = [], None
+    for e in raw["eval_history"]:
+        scores = [e[k] for k in ("test_acc", "train_acc", "test_loss_fp64", "train_loss_fp64")]
+        if failed_at is None and not all(map(math.isfinite, scores)):
+            failed_at = e["step"]
+        curve = [None] * 4 if failed_at is not None else [float(f"{v:.7g}") for v in scores]
+        curves.append([e["step"], *curve])
+    assert row["numerical_failure_step"] == failed_at, row["id"]
+    if failed_at is not None:
+        assert row["sustained"] is None
+    return dict(row, name=display_name(cfg), failedAt=failed_at,
+                final=None if failed_at is not None else row["final"],
                 lr=opt["lr"], wd=opt["weight_decay"], clip=opt["row_clip_max_norm"],
                 split=task["split_seed"], loss=cfg["loss"]["name"], model=cfg["model"],
-                parameters=raw["num_parameters"], examples=list(map(example, raw["sample_predictions"])),
+                parameters=raw["num_parameters"],
+                examples=[example(s, failed_at is not None) for s in raw["sample_predictions"]],
                 curves=curves)
 
 
@@ -86,6 +115,8 @@ def build_archive():
                     rec["contrast"] = index
         rows.append(rec)
     assert rows and len({r["id"] for r in rows}) == len(rows)
+    assert len({tuple(r[k] for k in ("task", "fraction", "batch", "track", "seed", "search",
+                                     "horizon", "name", "lr", "wd", "clip")) for r in rows}) == len(rows)
     assert {r["id"] for r in rows} == {p.stem for p in (ROOT / "results").glob("stage*/*.json")}
     # Fixed showcase taken from the one-layer screening comparisons. Retain all
     # available seeds and the failed AdamW runs, regardless of the ordering.
@@ -132,6 +163,23 @@ def screenshots(n_runs):
         page.wait_for_selector("#chart polyline")
         assert page.evaluate("RUNS.length") == n_runs
         page.screenshot(path=ART / "explorer.png")
+        # A nonfinite run is a recorded failure, never an apparent chance-level plateau.
+        page.select_option("#outcome", "invalid")
+        failed = page.locator("#records input")
+        assert failed.count() == 1
+        page.select_option("#outcome", "")
+        # The table re-renders after selection. A checked-only locator cannot
+        # assert a subsequent unchecked state because it now refers to a new row.
+        page.locator("#records input:checked").first.click()
+        assert page.locator("#records input:checked").count() == 3
+        page.select_option("#outcome", "invalid")
+        failed.click()
+        assert failed.is_checked()
+        assert "Numerical failure" in page.locator("#chartnote").inner_text()
+        assert "DNF" in page.locator("#records").inner_text()
+        assert page.evaluate("selected.at(-1).examples.every(e=>e[2]===null)")
+        assert page.evaluate("selected.at(-1).curves.every(t=>t[0]<selected.at(-1).failedAt || t.slice(1).every(v=>v===null))")
+        page.locator("#reset").click()
         present = []
         for option in page.locator("#regime option").all():
             page.select_option("#regime", option.get_attribute("value"))
