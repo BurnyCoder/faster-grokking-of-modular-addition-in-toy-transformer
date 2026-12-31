@@ -25,6 +25,10 @@ The build regenerates the screening tables, curves, website data, images, animat
 
 The [record check plan](../reports/record-check-plan.md) restricts new model evaluation to unresolved questions. The two retained Harmonic checkpoints allow a comparison of the historical distance calculation with direct distances on the same hidden vectors. With both local weights and their metadata present, run `& $py scripts/recheck_harmonic.py --output build/harmonic.json` once. Choose a new output file on subsequent runs. This checks terminal decisions only.
 
+## Check the published model cards without inference
+
+The [publication test](../tests/test_publication.py) rebuilds each public card from its original stage JSON and checks the UTF-8 bytes against the SHA-256 digest of the published README. The [manifest](../reports/generated/hub.json) records the Hub revision, card digest and separate checkpoint digest. Run `& $py scripts/audit_hub.py --check` to verify these against the live collection and compare the raw results, metadata and evaluation histories. This may download missing files. It does not evaluate the models.
+
 ## Optional full rechecks of public or local models
 
 ```powershell
