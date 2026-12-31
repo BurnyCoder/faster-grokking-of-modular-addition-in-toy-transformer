@@ -2027,6 +2027,112 @@ def build_stage3b_closure_configs(dashboard_url: str | None = None) -> list[Expe
     return cfgs
 
 
+def build_stage3c_showdown_configs(dashboard_url: str | None = None) -> list[ExperimentConfig]:
+    """Stage 3c (`S3-05`): Final symmetric 3-seed Candidate B showdown (`AngularMuown` vs `C-Muon` vs `Muon lr=0.10`)."""
+    cfgs: list[ExperimentConfig] = []
+    # Complete 3-seed {101, 102, 103} for AngularMuown (lr=0.10, wd=0.35) which hit 470 steps / 14.83s on s101!
+    for s in (102, 103):
+        cfgs.append(
+            _make_nanda_screen(
+                f"S3-05_candB_angmuown_pe5_lr0.10_wd0.35_noclip_s{s}",
+                "stage3",
+                "1A",
+                "CandB-Pool: AngularMuown (PE5, lr=0.10, wd=0.35, c_ang=2e-3) + log1p-CE",
+                OptimizerConfig(
+                    name="angular_muown",
+                    lr=0.10,
+                    aux_lr=4e-3,
+                    weight_decay=0.35,
+                    aux_weight_decay=1.0,
+                    momentum=0.95,
+                    angular_c=0.002,
+                    angular_p=1.0,
+                    angular_warmup=200,
+                    polar_method="polar_express",
+                    polar_steps=5,
+                ),
+                seed=s,
+                save_checkpoint=(s == 102),
+                notes="Final symmetric 3-seed showdown for AngularMuown (lr=0.10, wd=0.35).",
+                dashboard_url=dashboard_url,
+            )
+        )
+    # Test AngularMuown (lr=0.10, wd=0.50) across {101, 102, 103}
+    for s in (101, 102, 103):
+        cfgs.append(
+            _make_nanda_screen(
+                f"S3-05_candB_angmuown_pe5_lr0.10_wd0.50_noclip_s{s}",
+                "stage3",
+                "1A",
+                "CandB-Pool: AngularMuown (PE5, lr=0.10, wd=0.50, c_ang=2e-3) + log1p-CE",
+                OptimizerConfig(
+                    name="angular_muown",
+                    lr=0.10,
+                    aux_lr=4e-3,
+                    weight_decay=0.50,
+                    aux_weight_decay=1.0,
+                    momentum=0.95,
+                    angular_c=0.002,
+                    angular_p=1.0,
+                    angular_warmup=200,
+                    polar_method="polar_express",
+                    polar_steps=5,
+                ),
+                seed=s,
+                save_checkpoint=(s == 101),
+                notes="Final symmetric 3-seed showdown for AngularMuown (lr=0.10, wd=0.50).",
+                dashboard_url=dashboard_url,
+            )
+        )
+    # Symmetric higher-LR check for C-Muon (lr=0.08, wd=0.50) on s101
+    cfgs.append(
+        _make_nanda_screen(
+            "S3-05_candB_cmuon_pe5_lr0.08_wd0.50_noclip_s101",
+            "stage3",
+            "1A",
+            "CandB-Pool: Unscaled C-Muon (PE5, lr=0.08, wd=0.50, no-clip) + log1p-CE",
+            OptimizerConfig(
+                name="c_muon",
+                lr=0.08,
+                aux_lr=4e-3,
+                weight_decay=0.50,
+                aux_weight_decay=1.0,
+                momentum=0.95,
+                polar_method="polar_express",
+                polar_steps=5,
+            ),
+            seed=101,
+            save_checkpoint=True,
+            notes="Symmetric higher-LR check for Unscaled C-Muon (lr=0.08, wd=0.50).",
+            dashboard_url=dashboard_url,
+        )
+    )
+    # Complete 3-seed {101, 102, 103} for fastest plain Muon baseline (lr=0.10, wd=0.50: 1,190 on s101)
+    for s in (102, 103):
+        cfgs.append(
+            _make_nanda_screen(
+                f"S3-05_base_muon_pe5_lr0.10_wd0.50_noclip_s{s}",
+                "stage3",
+                "1A",
+                "Muon (PE5, lr=0.10, wd=0.50, no-clip) + log1p-CE",
+                OptimizerConfig(
+                    name="muon",
+                    lr=0.10,
+                    aux_lr=4e-3,
+                    weight_decay=0.50,
+                    aux_weight_decay=1.0,
+                    momentum=0.95,
+                    polar_method="polar_express",
+                    polar_steps=5,
+                ),
+                seed=s,
+                notes="Completes 3-seed screening for fastest plain Muon PE5 baseline (lr=0.10, wd=0.50).",
+                dashboard_url=dashboard_url,
+            )
+        )
+    return cfgs
+
+
 STAGE_REGISTRY: dict[str, Callable[[str | None], list[ExperimentConfig]]] = {
     "stage1": build_stage1_configs,
     "stage2a": build_stage2a_configs,
@@ -2037,6 +2143,7 @@ STAGE_REGISTRY: dict[str, Callable[[str | None], list[ExperimentConfig]]] = {
     "stage3_track1b": build_stage3_track1b_configs,
     "stage3_3seed": build_stage3_3seed_configs,
     "stage3b_closure": build_stage3b_closure_configs,
+    "stage3c_showdown": build_stage3c_showdown_configs,
 }
 
 
