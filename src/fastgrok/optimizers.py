@@ -1,8 +1,8 @@
 """Unified optimizer factory integrating upstream libraries and Go-MUON.
 
 Global context:
-    Directly reuses verified upstream optimizer packages (`torch.optim.AdamW`,
-    `lion_pytorch.Lion`, and `NVIDIA-NeMo/Emerging-Optimizers`: `Muon`,
+    Uses optimizer packages (`torch.optim.AdamW`, `lion_pytorch.Lion`,
+    and `NVIDIA-NeMo/Emerging-Optimizers`:
     `AdaptiveMuon` [NorMuon], `MuonHyperball`, `Scion`, `SOAP`,
     `OrthogonalizedOptimizer`, `muon_utils.newton_schulz`) alongside local variants of:
       - `GoMuonOptimizer` (Che, 2026, https://arxiv.org/pdf/2608.09763 Eqs. 17-35)
@@ -13,10 +13,11 @@ Global context:
       - `AngularMuownOptimizer` (Hubler et al., 2026, arXiv:2606.23637 Alg. 1) with
         post-clip `w -> (g, U)` re-sync and decoupled radial Adam LR.
       - `CautiousAdamW` & `CautiousMuon` (Liang et al., 2024/2026, arXiv:2411.16085)
-        with strictly unscaled decoupled weight decay and GPU-only clamped scaling.
-      - `RandomOrthogonalControlOptimizer` (negative control of matched Frobenius norm).
-    Passes `fp32_matmul_prec="highest"` (and `qr_fp32_matmul_prec="highest"` for SOAP)
-    everywhere so TF32 remains strictly disabled.
+        with unscaled decay by default and a capped multiplier on the masked direction.
+      - `RandomOrthogonalControlOptimizer` (random QR direction whose norm before
+        aspect scaling matches a full-rank polar factor, not necessarily a polynomial).
+    Float32 matrix operations request highest precision. An optional bfloat16
+    Newton–Schulz path explicitly requests medium precision from the library.
 """
 
 from __future__ import annotations
@@ -30,7 +31,6 @@ from emerging_optimizers import utils as eo_utils
 from emerging_optimizers.legacy_soap.soap import SOAP as EOSOAP
 from emerging_optimizers.orthogonalized_optimizers import (
     AdaptiveMuon as EOAdaptiveMuon,
-    Muon as EOMuon,
     MuonHyperball as EOMuonHyperball,
     OrthogonalizedOptimizer as EOOrthogonalizedOptimizer,
     Scion as EOScion,
@@ -196,16 +196,17 @@ def inv_fourth_root_spd_batch(mats_fp64: list[torch.Tensor], eig_floor: float = 
 
 
 class GoMuonOptimizer(torch.optim.Optimizer):
-    """Curvature-weighted matched spectral oracle optimizer (Go-MUON).
+    """Local GO-MUON variant using a matched map and optional polynomial approximation.
 
     Global context:
-        Implements Che (2026, "Second-Order Muon Done Right", arXiv:2608.09763 Eqs. 17-35)
+        Adapts Che (2026, https://arxiv.org/pdf/2608.09763 Eqs. 17-35)
         with active-token hook slicing (Review #2 C3): on gated refresh steps, caches
         detached input activations `x` in `_fwd_hook`, then in `_bwd_hook` detects the
         active sequence positions whose gradients are non-zero (e.g., `t = T - 1` for final-
         token layers where `0..T-2` have exact zero gradients), slices BOTH `x` and `g`
         to active tokens before computing `cov_a`, `cov_b`, and `n_tok`, and clears `x`
-        immediately. Saves `step_count` in `state_dict()` for exact resume.
+        immediately. Unlike Eq. 22 the backward moment is trace-normalized before
+        smoothing. Saved step counts preserve the factor refresh phase.
     """
 
     def __init__(
@@ -504,7 +505,8 @@ class AngularMuownOptimizer(torch.optim.Optimizer):
                 s_mn = math.sqrt(max(1.0, float(m) / float(n)))
                 u_new = u - (lr * kappa * s_mn) * o_mat
                 u = u_new / u_new.norm(dim=-1, keepdim=True).clamp(min=1e-8)
-                # Radial scale Adam update with decoupled radial_lr & optional WD on g.
+                # The radial Adam rate is constant. The composite warmup affects
+                # group["lr"] (directions and auxiliary AdamW), not radial_lr.
                 m_g = state["m_g"]
                 v_g = state["v_g"]
                 m_g.mul_(r_beta1).add_(grad_g, alpha=1.0 - r_beta1)
@@ -521,7 +523,7 @@ class AngularMuownOptimizer(torch.optim.Optimizer):
 
 
 class CautiousAdamW(torch.optim.Optimizer):
-    """Cautious AdamW with unscaled decoupled WD & GPU-only clamped scaling (Liang 2024/2026)."""
+    """Cautious AdamW with optional decay scaling and a capped mask multiplier."""
 
     def __init__(
         self,
@@ -578,7 +580,7 @@ class CautiousAdamW(torch.optim.Optimizer):
 
 
 class CautiousMuon(torch.optim.Optimizer):
-    """Cautious Muon with Polar Express, unscaled decoupled WD, and clamped GPU-only mask."""
+    """Cautious Muon with unscaled decoupled decay and a capped mask multiplier."""
 
     def __init__(
         self,
@@ -763,8 +765,17 @@ class CompositeOptimizer:
         }
 
     def load_state_dict(self, state: dict[str, Any]) -> None:
+        """Restore all branches and move EMA tensors to their parameters after CPU loading."""
+        if len(state["optimizers"]) != len(self.optimizers):
+            raise ValueError("Checkpoint optimizer count differs from the current optimizer count")
+        # Grokfast buffers live outside torch.optim's state loading machinery.
+        # https://docs.pytorch.org/docs/2.11/generated/torch.Tensor.to.html
+        ema = state.get("grokfast_state")
+        if ema is not None:
+            params = dict(self.model.named_parameters())
+            ema = {name: buf.to(params[name], copy=True) for name, buf in ema.items()}
         self.step_idx = int(state["step_idx"])
-        self._grokfast_state = state.get("grokfast_state", None)
+        self._grokfast_state = ema
         for opt, sd in zip(self.optimizers, state["optimizers"]):
             opt.load_state_dict(sd)
 

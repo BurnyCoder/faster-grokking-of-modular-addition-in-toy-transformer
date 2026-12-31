@@ -6,7 +6,10 @@ import argparse
 import subprocess
 import sys
 import json
-from audit_tables import Tables, caption
+from audit_tables import Tables, caption, CONTRASTS, LABELS
+from monitoring_table import write_monitoring_table
+from record_checks import write_checks
+from fastgrok.labels import rounded_score
 from audit_archive import main as reconstruct, failure_step
 from pathlib import Path
 from typing import Any
@@ -33,6 +36,13 @@ def load_all_results() -> list[dict[str, Any]]:
         data["_source_path"] = path.relative_to(PROJECT_ROOT).as_posix()
         data["method_label"] = caption(data["method_label"])
         data["numerical_failure_step"] = failure_step(data["eval_history"])
+        if data["stage"] == "stage1":
+            # The pilot summary paired an old gradient with updated weights.
+            # Use the aligned pre-update cosine and preserve the original in its raw JSON.
+            last = data["mech_history"][-1]
+            if last["step"] != data["steps_executed"]:
+                raise ValueError("Missing pilot diagnostic at the final update")
+            data["final_geometry"]["nlm_grad_weight_cos"] = last["nlm_grad_weight_cos"]
         if data["numerical_failure_step"] is not None:
             data["method_label"] += f" (numerical failure at update {data['numerical_failure_step']})"
             data["final_fourier"] = {"applicable":False, "reason":"nonfinite logits"}
@@ -91,7 +101,7 @@ def build_sample_outputs_markdown(record: dict[str, Any], limit: int = 6) -> str
         "| :--- | :---: | :---: | :---: | :---: |",
     ]
     for row in record.get("sample_predictions", [])[:limit]:
-        prob = f"{row['top3'][0]['prob']:.4f}" if row.get("top3") else "—"
+        prob = rounded_score(row["top3"][0]["prob"]) if row.get("top3") else "—"
         lines.append(
             f"| `{row['prompt'].split(' = ')[0]}` | `{row['prediction']}` | `{row['ground_truth']}` | `{prob}` | {'OK' if row['correct'] else 'MISS'} |"
         )
@@ -129,7 +139,7 @@ def plot_stage1_diagnostics(records: list[dict[str, Any]]) -> None:
     ax.set_ylim(0, 102)
     ax.set_xlabel("Optimization Step")
     ax.set_ylabel("Accuracy (%)")
-    ax.set_title("A. Stage 1 Pilot Accuracy (Exploratory, seed=101)")
+    ax.set_title(f"A. Pilot accuracy (exploratory, seed={s1['config']['train']['seed']})")
     ax.legend(fontsize=7.4, loc="upper left", bbox_to_anchor=(0.17, 0.87), framealpha=0.92)
     ax.grid(alpha=0.25)
 
@@ -143,17 +153,17 @@ def plot_stage1_diagnostics(records: list[dict[str, Any]]) -> None:
     ax_in.tick_params(labelsize=6.8)
     ax_in.grid(alpha=0.25)
 
-    # Panel B: Float64 exact losses (log scale)
+    # Panel B: losses calculated on logits cast to float64.
     ax = axes[1]
-    ax.semilogy(steps, tr_loss, color="#2563eb", lw=1.8, label="Train Loss (fp64)")
-    ax.semilogy(steps, te_loss, color="#10b981", lw=2.0, label="Test Loss (fp64)")
+    ax.semilogy(steps, tr_loss, color="#2563eb", lw=1.8, label="Train loss")
+    ax.semilogy(steps, te_loss, color="#10b981", lw=2.0, label="Held-out loss")
     ax.set_xlabel("Optimization Step")
     ax.set_ylabel("Cross-Entropy Loss (log scale)")
     ax.set_title("B. Loss evaluated on logits cast to float64")
     ax.legend(fontsize=8, loc="upper right")
     ax.grid(alpha=0.25)
 
-    # Panel C: Learned Mechanistic Fourier Circuit Emergence (mech_history — fixes random-init conflation!)
+    # Panel C: descriptive score spectra across saved diagnostic steps.
     ax = axes[2]
     if mech:
         m_steps = [m["step"] for m in mech]
@@ -198,18 +208,13 @@ def _collapse_episodes(record: dict[str, Any]) -> int:
 
 
 def build_side_by_side_samples_markdown(records: list[dict[str, Any]], limit: int = 5) -> str:
-    """Compare concrete held-out predictions across Locked Cand B, Runner-Up C-Muon, SOAP, and Random-Label control."""
+    """Compare concrete held-out predictions across selected B, clipped A, SOAP, and Random-Label control."""
     by_id = {r["run_id"]: r for r in records}
-    cand_b = by_id.get("S3-05_candB_angmuown_pe5_lr0.10_wd0.50_noclip_s101") or by_id.get(
-        "S3-01_candB_cmuon_pe5_lr0.06_wd0.50_noclip_s101"
-    )
-    cand_a = by_id.get("S3-01_candA_go_muon_pe5_lr0.04_wd0.25_clip4_s101") or by_id.get(
-        "S1-01_candA_go_muon_pe5_rowclip_s101"
-    )
-    base = by_id.get("S3-00_base_soap_lr3e-3_wd3.0_s101") or by_id.get("S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101")
-    ctrl = by_id.get("S2-01_ctrl_random_label_candA_s101")
-    if not (cand_b and cand_a and base and ctrl):
-        return build_sample_outputs_markdown(cand_a or records[0], limit=limit)
+    # Missing records must fail the build rather than substitute a different optimizer.
+    cand_b = by_id["S3-05_candB_angmuown_pe5_lr0.10_wd0.50_noclip_s101"]
+    cand_a = by_id["S3-01_candA_go_muon_pe5_lr0.04_wd0.25_clip4_s101"]
+    base = by_id["S3-00_base_soap_lr3e-3_wd3.0_s101"]
+    ctrl = by_id["S2-01_ctrl_random_label_candA_s101"]
     lines = [
         "| Operands | Addition target | B · AngularMuown | A · Go-MUON + clip | SOAP | Random-label prediction vs its target |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",
@@ -221,11 +226,25 @@ def build_side_by_side_samples_markdown(records: list[dict[str, Any]], limit: in
         r_row = ctrl["sample_predictions"][i]
         lines.append(
             f"| `{b_row['prompt'].split(' = ')[0]}` | `{b_row['ground_truth']}` | "
-            f"`{b_row['prediction']}` (`{b_row['top3'][0]['prob']:.3f}`, {'OK' if b_row['correct'] else 'MISS'}) | "
-            f"`{a_row['prediction']}` (`{a_row['top3'][0]['prob']:.3f}`, {'OK' if a_row['correct'] else 'MISS'}) | "
-            f"`{s_row['prediction']}` (`{s_row['top3'][0]['prob']:.3f}`, {'OK' if s_row['correct'] else 'MISS'}) | "
-            f"`{r_row['prediction']}` vs `{r_row['ground_truth']}` (`{r_row['top3'][0]['prob']:.3f}`, {'OK' if r_row['correct'] else 'MISS'}) |"
+            f"`{b_row['prediction']}` (`{rounded_score(b_row['top3'][0]['prob'], 3)}`, {'OK' if b_row['correct'] else 'MISS'}) | "
+            f"`{a_row['prediction']}` (`{rounded_score(a_row['top3'][0]['prob'], 3)}`, {'OK' if a_row['correct'] else 'MISS'}) | "
+            f"`{s_row['prediction']}` (`{rounded_score(s_row['top3'][0]['prob'], 3)}`, {'OK' if s_row['correct'] else 'MISS'}) | "
+            f"`{r_row['prediction']}` vs `{r_row['ground_truth']}` (`{rounded_score(r_row['top3'][0]['prob'], 3)}`, {'OK' if r_row['correct'] else 'MISS'}) |"
         )
+    return "\n".join(lines)
+
+
+def public_checkpoints(records):
+    """Derive links, settings and individual outcomes from the matching public run."""
+    manifest = json.loads((GENERATED_DIR / "hub.json").read_bytes())
+    lookup = {r["run_id"]: r for r in records}
+    lines = ["| Checkpoint and settings | Seed | Sustained start | Saved update |",
+             "|---|---:|---:|---:|"]
+    for model in reversed(manifest):
+        run = lookup[model["id"]]
+        t = run["stability"]["t_sustained_99"]
+        lines.append(f"| [{run['method_label']}](https://huggingface.co/{model['repo']}) | "
+                     f"{run['config']['train']['seed']} | {_fmt_int(t)} | {run['steps_executed']:,} |")
     return "\n".join(lines)
 
 
@@ -279,7 +298,7 @@ def plot_stage2_comparison(records: list[dict[str, Any]]) -> None:
         "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_fp64ce_s101": ("Muon PE5+fp64", (420, 16)),
         "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101": ("Muon PE5+log1p", (1520, 122)),
         "S2-02_adamw_rowclip_c4.0_lr3e-3_wd3.0_s101": ("AdamW+RowClip", (2050, 5)),
-        "S2-02_lean5_lr0.04_wd0.2_alr4e-3_s101": ("Lean5", (3450, 112)),
+        "S2-02_lean5_lr0.04_wd0.2_alr4e-3_s101": ("Unit-scale Muon", (3450, 112)),
         "S2-02_adamw_lr3e-3_wd3.0_s101": ("AdamW (wd=3)", (3650, 28)),
         "S2-02_soap_lr3e-3_wd0.5_s101": ("SOAP", (4650, 358)),
         "S2-02_gradnorm_adamw_lr3e-3_wd3.0_s101": ("GradNorm", (4950, 96)),
@@ -347,7 +366,7 @@ def plot_stage2_comparison(records: list[dict[str, Any]]) -> None:
         "S2-02_muon_ns5_lr0.02_wd0.1_alr1e-3_s101": ("Muon NS5", (44.0, 74.0)),
         "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101": ("Muon+log1p", (27.0, 55.0)),
         "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_fp64ce_s101": ("Muon+fp64", (27.0, 50.0)),
-        "S2-02_lean5_lr0.04_wd0.2_alr4e-3_s101": ("Lean5", (38.0, 44.5)),
+        "S2-02_lean5_lr0.04_wd0.2_alr4e-3_s101": ("Unit-scale Muon", (38.0, 44.5)),
         "S1-01_candA_go_muon_pe5_rowclip_s101": ("Cand A (Clip)", (36.0, 39.0)),
         "S2-02_go_muon_pe5_noclip_lr0.08_wd0.25_s101": ("Go-MUON PE5", (36.0, 33.5)),
         "S2-02_go_muon_svd_noclip_lr0.08_wd0.25_log1p_s101": ("Go-MUON SVD", (36.0, 28.0)),
@@ -375,7 +394,7 @@ def plot_stage2_comparison(records: list[dict[str, Any]]) -> None:
             arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=0.6, shrinkA=1, shrinkB=4),
         )
     ax.scatter([], [], color="#2563eb", edgecolors="#111827", label="AdamW / Lion / SOAP / GradNorm")
-    ax.scatter([], [], color="#7c3aed", edgecolors="#111827", label="Muon / Lean5 / Go-MUON (log1p or CE on float64-cast logits)")
+    ax.scatter([], [], color="#7c3aed", edgecolors="#111827", label="Muon / unit-scale Muon / GO-MUON (log1p or CE on float64-cast logits)")
     ax.scatter([], [], facecolors="none", edgecolors="#dc2626", linewidths=1.8, label="Stock fp32 CE control")
     ax.set_xlim(0, 62)
     ax.set_ylim(0, 108)
@@ -390,10 +409,10 @@ def plot_stage2_comparison(records: list[dict[str, Any]]) -> None:
     plt.close(fig)
 
 
-# Exact 3-seed {101, 102, 103} selection-gate groups (strictly disjoint from confirmation seeds {0..19}).
+# Selected screening triplets. The groups are descriptive and share development seeds.
 STAGE3_3SEED_GROUPS: list[tuple[str, str, list[str]]] = [
     (
-        "Locked Cand B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip)",
+        "Selected B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip)",
         "Candidate B",
         [
             "S3-05_candB_angmuown_pe5_lr0.10_wd0.50_noclip_s101",
@@ -411,7 +430,7 @@ STAGE3_3SEED_GROUPS: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        "CandB-Pool #2: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.50, no-clip)",
+        "CandB-Pool: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.50, no-clip)",
         "CandB Pool",
         [
             "S3-01_candB_cmuon_pe5_lr0.06_wd0.50_noclip_s101",
@@ -483,7 +502,7 @@ STAGE3_3SEED_GROUPS: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        "Locked Cand A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4",
+        "Selected A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4",
         "Candidate A",
         [
             "S3-01_candA_go_muon_pe5_lr0.04_wd0.25_clip4_s101",
@@ -519,7 +538,7 @@ STAGE3_3SEED_GROUPS: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        "Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + log1p-CE",
+        "Precision control: Muon (PE5, lr=0.04, wd=0.2) + log1p-CE",
         "Control",
         [
             "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_s101",
@@ -528,7 +547,7 @@ STAGE3_3SEED_GROUPS: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        "Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + CE on float64-cast logits",
+        "Precision control: Muon (PE5, lr=0.04, wd=0.2) + CE on float64-cast logits",
         "Control",
         [
             "S2-02_muon_pe5_lr0.04_wd0.2_alr4e-3_fp64ce_s101",
@@ -581,8 +600,8 @@ def _stage3_group_stats(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for label, role, rids in STAGE3_3SEED_GROUPS:
         runs = [by_id[rid] for rid in rids if rid in by_id]
-        if len(runs) != 3:
-            continue
+        if [r["config"]["train"]["seed"] for r in runs] != [101, 102, 103]:
+            raise ValueError(f"Missing or misordered seeds in {label}")
         t99s = [r["stability"]["t_sustained_99"] for r in runs]
         w99s = [r["stability"]["w_sustained_99"] for r in runs]
         cols = [r["stability"]["collapse_count_after_99"] for r in runs]
@@ -616,7 +635,7 @@ def _stage3_group_stats(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "med_cfam": None if None in cfams else 100.0 * float(np.median(cfams)),
             }
         )
-    # Deterministic preregistration §5 sort: median T_s99 -> collapsed seeds -> mean T_s99 -> median W_s99.
+    # Descriptive interpretation of §5, counting affected seeds rather than dips: median T_s99 -> collapsed seeds -> mean T_s99 -> median W_s99.
     out.sort(key=lambda d: (d["med_t"], d["col_seeds"], d["rank_mean"], d["med_w"] if d["med_w"] is not None else np.inf))
     return out
 
@@ -634,7 +653,7 @@ def _stage3_origin_badge(label: str, role: str) -> str:
             return "**Ours** (`Cand B` pool: C-Muon+PE5)"
         return "**Ours** (`Cand B` pool: AngularMuown+PE5)"
     if role == "Control":
-        return "Control (Prior: Muon parity)"
+        return "Control (loss precision)"
     if "SOAP" in label:
         return "Prior (`Vyas 2024`)"
     if "Muon" in label:
@@ -642,7 +661,7 @@ def _stage3_origin_badge(label: str, role: str) -> str:
     if "AdamW + RowClip" in label:
         return "Prior (`AdamW + Volchkov & Rivlin 2026`)"
     if "AdamW" in label:
-        return "Prior (`Loshchilov 2019 / Nanda 2023`)"
+        return "AdamW (local settings)"
     return f"Prior (`{role}`)"
 
 
@@ -663,7 +682,7 @@ def build_stage3_3seed_table(records: list[dict[str, Any]]) -> str:
             f"| {rank} | {origin} | {d['label']} | `{per_seed}` | **{d['med_t_str']}** | {d['mean_t_str']} | **{d['med_w_str']}** | `{d['col_seeds']}/3` | `{d['med_neff']:.1f}` / `{cfam}` |"
         )
     lines.extend(["", "T_s99 is the start step of a sustained 99% interval. W_s99 is the recorded time to that step in seconds. "
-                  "DNF means no qualifying interval within budget. Step ranks use budget + 1 for DNF. "
+                  "DNF means no qualifying interval within budget. The order uses median step, number of seeds with a collapse, mean step and median training time. Non-finishers rank at budget + 1. "
                   "The mean step and median time require all three observations. N_eff uses uncentered Fourier power. "
                   "A dash for cfam means at least one seed lacks a class-centered addition-family power share."])
     return "\n".join(lines)
@@ -683,17 +702,17 @@ def plot_stage3_selection_gate(records: list[dict[str, Any]]) -> None:
     # Panel A: Dynamically sorted from _stage3_group_stats() (zero hardcoded ordering mismatch; Review #5 M1).
     ax = axes[0]
     short_map = {
-        "Locked Cand B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip)": ("Locked Cand B: AngularMuown (0.10/0.50)", "#059669"),
+        "Selected B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip)": ("Selected B: AngularMuown (0.10/0.50)", "#059669"),
         "CandB-Pool: AngularMuown (PE5, lr=0.10, wd=0.35, no-clip)": ("AngularMuown (lr=0.10, wd=0.35)", "#0d9488"),
-        "CandB-Pool #2: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.50, no-clip)": ("CandB #2: C-Muon (lr=0.06, wd=0.50)", "#10b981"),
+        "CandB-Pool: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.50, no-clip)": ("C-Muon (lr=0.06, wd=0.50)", "#10b981"),
         "CandB-Pool: AngularMuown (PE5, lr=0.06, wd=0.50, no-clip)": ("AngularMuown (lr=0.06, wd=0.50)", "#14b8a6"),
         "CandB-Pool: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.50) + RowClip c=4": ("C-Muon (wd=0.50) + RowClip c=4", "#34d399"),
         "Selected baseline: Muon (PE5, lr=0.10, wd=0.50, no-clip)": ("Selected Muon (0.10/0.50)", "#2563eb"),
         "Baseline: SOAP (lr=3e-3, wd=3.0, aux_wd=3.0)": ("Baseline: SOAP (lr=3e-3, wd=3.0)", "#d97706"),
-        "Locked Cand A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4": ("Locked Cand A: Go-MUON+Clip", "#7c3aed"),
+        "Selected A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4": ("Selected A: Go-MUON+Clip", "#7c3aed"),
         "Baseline: Muon (PE5, lr=0.06, wd=0.50, no-clip)": ("Baseline: Muon (lr=0.06, wd=0.50)", "#60a5fa"),
-        "Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + CE on float64-cast logits": ("Muon + CE on float64-cast logits", "#94a3b8"),
-        "Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + log1p-CE": ("Parity: Muon + log1p-CE", "#64748b"),
+        "Precision control: Muon (PE5, lr=0.04, wd=0.2) + CE on float64-cast logits": ("Muon + CE on float64-cast logits", "#94a3b8"),
+        "Precision control: Muon (PE5, lr=0.04, wd=0.2) + log1p-CE": ("Muon + log1p-CE", "#64748b"),
         "Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0)": ("Baseline: AdamW+Clip (wd=2.0)", "#f97316"),
     }
     panel_a_groups = [d for d in stats if d["label"] in short_map]
@@ -720,11 +739,11 @@ def plot_stage3_selection_gate(records: list[dict[str, Any]]) -> None:
     ax = axes[1]
     panel_b_specs = [
         ("Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0)", "AdamW+Clip (wd=2.0)", "#f97316", "v", (16, 103)),
-        ("Locked Cand B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip)", "Cand B: AngularMuown", "#059669", "^", (16, 95)),
-        ("CandB-Pool #2: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.50, no-clip)", "C-Muon (wd=0.50)", "#10b981", "s", (16, 87)),
+        ("Selected B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip)", "Cand B: AngularMuown", "#059669", "^", (16, 95)),
+        ("CandB-Pool: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.50, no-clip)", "C-Muon (wd=0.50)", "#10b981", "s", (16, 87)),
         ("Baseline: SOAP (lr=3e-3, wd=3.0, aux_wd=3.0)", "SOAP (wd=3.0)", "#d97706", "o", (16, 79)),
         ("Baseline: Muon (PE5, lr=0.06, wd=0.25, no-clip)", "Muon (lr=0.06, wd=0.25)", "#2563eb", "o", (28, 72)),
-        ("Locked Cand A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4", "Cand A: Go-MUON+Clip", "#7c3aed", "D", (22, 54)),
+        ("Selected A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4", "Cand A: Go-MUON+Clip", "#7c3aed", "D", (22, 54)),
         ("Selected baseline: Muon (PE5, lr=0.10, wd=0.50, no-clip)", "Muon (lr=0.10, wd=0.50)", "#3b82f6", "o", (22, 24)),
     ]
     stat_by_lbl = {d["label"]: d for d in stats}
@@ -974,7 +993,25 @@ def main() -> None:
     GENERATED_DIR.mkdir(parents=True, exist_ok=True)
     DOCS_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
+    write_monitoring_table(PROJECT_ROOT)
+    write_checks(tables, CONTRASTS, LABELS)
     tables.write(records)
+    inject_block(PROJECT_ROOT / "README.md", "PUBLIC_MODELS", public_checkpoints(records))
+    measure = json.loads((GENERATED_DIR / "record-checks.json").read_bytes())["runs"]
+    missed = [v for v in measure.values() if v["sustained"] is None]
+    comparison = []
+    for k in CONTRASTS[0][2:]:
+        group = tables.get(k)
+        comparison.append((np.median([r["wall"] for r in group]),
+                           np.median([measure[r["id"]]["verified_seconds"] for r in group])))
+    (b, bv), (m, mv) = comparison
+    note = (f"**When could we tell it worked?** On one layer, AngularMuown and Muon took a median "
+            f"of {b:.2f} and {m:.2f} training seconds to start a qualifying interval. "
+            f"By the end of follow-up the order had reversed at {bv:.2f} and {mv:.2f} seconds. "
+            "Both counters exclude separate evaluation and diagnostic work. "
+            f"Across all tasks, {sum(v['terminal_pass'] for v in missed)} of {len(missed)} runs that missed the sustained target "
+            "still finished at or above 99% accuracy. [See the calculations and individual runs](reports/generated/verification.md).")
+    inject_block(PROJECT_ROOT / "README.md", "VERIFICATION_TIME", note)
     table_md = build_runs_markdown_table(records)
     (GENERATED_DIR / "all_runs_table.md").write_text(table_md + "\n", encoding="utf-8")
 
@@ -993,7 +1030,9 @@ def main() -> None:
             "stability": r["stability"],
             "ms_per_step": r["ms_per_step"],
             "flops_to_sustained_99": r["flops_to_sustained_99"],
+            "flops_basis": "Historical nominal batch estimate. Short minibatches were charged as full.",
             "final_geometry": r["final_geometry"],
+            "gradient_cosine_basis": "Pre-update diagnostic, unlike post-update weight norms" if r["final_geometry"] else None,
             "final_fourier": {k: v for k, v in r["final_fourier"].items() if k != "embed_spectrum"},
             "sample_predictions": r["sample_predictions"][:6],
         }
@@ -1001,10 +1040,11 @@ def main() -> None:
     ]
     (DOCS_DATA_DIR / "runs_summary.json").write_text(json.dumps(compact, indent=2, allow_nan=False), encoding="utf-8")
 
-    plot_stage1_diagnostics(records)
-    plot_stage2_comparison(records)
-    plot_stage3_selection_gate(records)
-    plot_stage4_generalization_controls(records)
+    if not args.tables_only:
+        plot_stage1_diagnostics(records)
+        plot_stage2_comparison(records)
+        plot_stage3_selection_gate(records)
+        plot_stage4_generalization_controls(records)
 
     # Inject auto-generated tables into reports/experiments/experiments.md, stage2, stage3, and README.md.
     inject_block(PROJECT_ROOT / "reports" / "experiments" / "experiments.md", "ALL_RUNS_TABLE", table_md)
@@ -1020,7 +1060,7 @@ def main() -> None:
     if s3_records:
         s3_table = build_runs_markdown_table(s3_records)
         inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage3" / "experiment.md", "STAGE3_TABLE", s3_table)
-    s4_progress = "These are results for the local pre-LayerNorm architecture. The initial evaluation split guided selection. The shorter follow-up and absence of independent confirmation limit all comparisons."
+    s4_progress = "The addition comparison below uses the local pre-LayerNorm model. The same held-out pairs guided selection and evaluation. The shorter follow-up and absence of independent confirmation limit all comparisons."
     s4_power50_table = tables.grouped([r for r in records if r["track"]=="1A" and r["config"]["task"]["name"]=="mod_add_power" and r["config"]["task"]["train_fraction"]==.5])
     tldr_verdict = tables.overview() + "\n\n" + tables.headline()
     if tldr_verdict:
@@ -1072,7 +1112,7 @@ def main() -> None:
     if not args.tables_only:
         for script, extra in [("publication_visuals", ["--skip-browser"] if args.skip_browser else []), ("build_paper", [])]:
             subprocess.run([sys.executable, f"scripts/{script}.py", *extra], cwd=PROJECT_ROOT, check=True)
-    print(f"Regenerated tables, JSON, and figures from {len(records)} official result files.")
+    print(f"Rebuilt {'tables and JSON' if args.tables_only else 'all publications'} from {len(records)} stage files.")
 
 
 if __name__ == "__main__":

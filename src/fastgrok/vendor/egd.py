@@ -54,8 +54,9 @@ def apply_egd_preconditioner(
     """Whiten 2D parameter gradients via EGD `(G G^T)^{-1/2} G = U S^{-1} U^T G`.
 
     Local explanation:
-        Computes truncated RSVD (when `rank_svd` is set) or exact compact SVD of each
-        2D gradient matrix and normalizes non-negligible singular values to 1.
+        Computes a randomized approximation (when `rank_svd` is set) or a compact
+        SVD. Only the exact decomposition makes retained singular values one
+        in real arithmetic.
     Global context:
         With randomized SVD, U and S come from the sketch. The left inverse
         square root is then applied to the full input gradient. Components

@@ -22,11 +22,11 @@ def write_evidence(rows, summary):
     diff = sum(r["archived"] != r["numeric_classes"]["first"] for r in fft.values())
     vocab = sum(r["all_classes"]["first"] != r["numeric_classes"]["first"] for r in fft.values())
     falling = [i for i,r in fft.items() if r["numeric_classes"]["falls_after_pass"]]
-    intro = (f"Checked {len(models)} retained final models from {summary['runs']} recorded runs. "
+    intro = (f"The saved CPU evaluation covered {len(models)} retained final models from {summary['runs']} recorded runs. "
              f"{len(hub)} have [pinned public weights](hub.json). The remaining {len(models)-len(hub)} "
              f"were available locally. There were {differences} models with mismatched train or held-out "
              f"correct counts and {examples} mismatched example decisions.")
-    text = ["# Independent CPU checks", "", intro, "",
+    text = ["# Archived CPU checks", "", intro, "",
             f"An independent implementation of the task rules checked {len(cpu['splits'])} splits and "
             f"{cpu['examples']:,} recorded labels and correctness flags. Ordered train/test overlap totaled "
             f"{sum(x['ordered_overlap'] for x in cpu['splits'].values())}. The model forward pass uses the "
@@ -74,7 +74,7 @@ def write_evidence(rows, summary):
     (REVIEW/"endpoints.md").write_text("\n".join(text)+"\n", encoding="utf8")
 
     status = ["# Progress and remaining experiments", "",
-              f"## CPU review on {cpu['started'][:10]}", "",
+              f"## Archived endpoint measurements on {cpu['started'][:10]}", "",
               f"Reconstructed {summary['runs']} screening runs from {summary['evaluations']:,} observations. "
               f"{summary['runs']-summary['failures']} reached the sustained threshold and {summary['failures']} "
               f"did not, including {summary['numerical_failures']} numerical failure. "
@@ -89,13 +89,16 @@ def write_evidence(rows, summary):
                f"{cpu['rss_bytes']/2**20:.1f} MiB resident memory at the end. These measurements exclude the separate "
                "public downloads and Fourier check. No GPU or paid compute was used for the audit. Historical costs "
                "and continuous utilization were not recorded.", "",
+               "## Independent verification of the screening records", "",
+               "The [new count checks](generated/verification.md) separate first crossings, retained intervals and the time needed to verify them. "
+               "See [observation coverage](generated/monitoring.md), the [selective CPU recheck](reviews/method-fidelity.md) and [retraining requirements](reviews/record-verification.md#handoff-for-retraining).", "",
                "## Evidence and next decision", "",
                "The [endpoint table](generated/endpoints.md), [paired contrasts](generated/paired.md), "
-               "[manuscript](paper.pdf), [explorer](../docs/index.html) and [independent review](reviews/independent.md) "
-               "describe screening. The one-layer result favors the selected AngularMuown configuration. "
+               "[manuscript](paper.pdf), [explorer](../docs/index.html) and [independent review](reviews/record-verification.md) "
+               "describe screening. On one layer AngularMuown led Muon at onset but had a higher median counter through verification. "
                "On half-table two-layer addition the ranking depends on whether speed means steps or seconds.", "",
                "No research training is active for this audit. No confirmation runs appear in the archive. "
-               "The [matrix](runs.md) lists outstanding comparisons and the [handoff](reviews/independent.md#handoff-for-retraining) "
+               "The [matrix](runs.md) lists outstanding comparisons and the [handoff](reviews/record-verification.md#handoff-for-retraining) "
                "explains where new training is necessary. A completion date, remaining device hours and cost depend on "
                "the final reference designs and timing measurements. No waiting period is scheduled.", "",
                f"[Earlier status and projections](https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer/blob/{PIN}/reports/progress.md) "

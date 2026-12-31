@@ -97,6 +97,9 @@ class Study:
                          for r in self.rows.values())
         self.horizon = self.cells["B"][0]["horizon"]
         self.endpoint_data = json.loads((ROOT / "results/audit/endpoints.json").read_bytes())
+        self.checks = json.loads((OUT / "generated/record-checks.json").read_bytes())["runs"]
+        if self.checks.keys() != self.rows.keys():
+            raise ValueError("Record verification does not cover this archive")
         self.fourier_check = self.check_prefixes()
         # A nonfinite loss invalidates later predictions even if argmax still returns a class.
         bad = self.cells["OF"][0]
@@ -159,6 +162,18 @@ class Study:
 
     def time(self, label):
         return self.groups[label]["median_wall"]
+
+    def verified_time(self, label):
+        """Return a median only when every seed has a verification observation."""
+        times = [self.checks[r["id"]]["verified_seconds"] for r in self.cells[label]]
+        return median(times) if None not in times else None
+
+    def clock_comparison(self):
+        """A separate, retrospective comparison on the same recorded training clocks."""
+        return (f"On one layer, median training seconds to the start favored AngularMuown "
+                f"({self.time('B'):.2f} versus {self.time('M'):.2f} for Muon). "
+                f"Through verification the order reversed ({self.verified_time('B'):.2f} versus "
+                f"{self.verified_time('M'):.2f}). Both counters exclude separate evaluation and diagnostic work.")
 
     def count(self, label):
         g = self.groups[label]
@@ -324,7 +339,9 @@ def overview(p, d):
     p.p(f"We reconstructed {s['evaluations']:,} evaluations from {s['runs']} archived training "
         "histories to ask whether changing the optimizer accelerates generalization. "
         + d.sentence() + f" We required every recorded evaluation for {d.horizon:,} further "
-        "updates to meet the accuracy threshold in these comparisons. The same seeds informed "
+        "updates to meet the accuracy threshold in these comparisons. On one layer, Muon had "
+        "the lower median training time through verification despite its later onset relative "
+        "to AngularMuown (Appendix B). The same seeds informed "
         "selection and evaluation. The results describe these experiments and leave the "
         "registered claims of superiority, causal mechanisms and robustness unresolved.")
     p.h("1   The distinction between fitting and generalizing")
@@ -356,7 +373,7 @@ def overview(p, d):
 def methods(p, d):
     """Report the exact archived model families, including differences from source code."""
     p.page("2   Tasks and model variants")
-    p.p("Each token denotes one element of a finite table. A causal decoder reads a sequence "
+    p.p("Each operand token denotes a table element. A causal decoder reads a sequence "
         "ending at the equals sign and predicts one class from that final hidden state. The answer "
         "is never part of the input. All eligible ordered pairs are enumerated, then shuffled with "
         "a dedicated generator. The first floor(f × N) pairs enter training for fraction f and "
@@ -377,8 +394,8 @@ def methods(p, d):
             rows, [126,49,63,59,64,58,85], size=8.4)
     p.cap("Order gives the modulus or number of permutations. Division computes a · b⁻¹ for nonzero b. "
           "Composition applies the left input first. Parameter counts are archived model totals.")
-    p.p("The one-layer model follows the bias-free Janati variant [3]. Nanda et al. [2] include "
-        "feed-forward biases in their equations. Our two-layer model adds attention to the original "
+    p.p("The one-layer model follows the bias-free Janati variant [3]. Nanda et al. [2] list "
+        "MLP biases in Appendix A but omit them from the equations. Our two-layer model adds attention to the original "
         "residual stream. The released Grokfast block [4] instead adds it to the normalized input. "
         "The original OpenAI block [13] normalizes after addition. Equal depth or parameter count "
         "cannot establish direct replication. The two-layer head includes special-token competitors.")
@@ -413,7 +430,7 @@ def updates(p, d):
     p.eq("Radial derivative = v · u,       directional gradient = g [v − (v · u) u].")
     p.p("The optimizer takes momentum on the directional gradient, applies PE5 to the lookahead, "
         "steps with an angular schedule, and renormalizes each row. A separate adaptive radial "
-        "step uses the auxiliary learning rate and a positive lower bound. No second tangent "
+        "step uses the fixed auxiliary rate without warmup and a positive floor. No second tangent "
         "projection follows PE5. This implementation need not satisfy the assumptions of the "
         "idealized convergence result in [7]. A matching nominal weight decay is insufficient "
         "for matching radial shrinkage to plain Muon.")
@@ -535,7 +552,7 @@ def controls(p,d):
             [comparison(d,*args) for args in ordered],[62,108,49,49,49,66,70,51],size=8.1,left=2)
     p.cap(f"Same units and censoring conventions as Table 3. The division and permutation "
           f"search budgets were {d.cells['AD'][0]['search']:,} and {d.cells['AF'][0]['search']:,} updates. "
-          "Scaled rows concern addition with smaller token and position embeddings and a normalized readout.")
+          "Scaled rows use smaller token, position and readout weights and a normalized readout.")
     p.p(f"A and B reached the retention criterion on both tasks for all observed seeds. "
         f"AdamW succeeded in {d.count('WD')} division runs and {d.count('WF')} permutation runs. "
         "A ratio against an unreached baseline median is unavailable. A wider search for AdamW and "
@@ -605,7 +622,7 @@ def examples(p,d):
         ", we summed scores by answer and ranked conjugate frequency pairs by power. We "
         + link(f"{REPO}/blob/main/scripts/check_fourier.py", "tested every prefix") +
         " with the constant term, using numeric classes and the full vocabulary. Both gave the same "
-        + link(f"{REPO}/blob/main/results/audit/fourier.json", "result") + ". "
+        + link(f"{REPO}/blob/main/results/audit/fourier.json", "first passing lengths") + ". "
         + d.fourier_check, 9.5)
 
 
@@ -715,9 +732,12 @@ def appendix(p,d):
     mismatch = sum(any(r[k]["difference"] for k in ("train","test")) for r in scored.values())
     overlap = sum(s["ordered_overlap"] for s in a["splits"].values())
     sample_errors = sum(len(r["example_mismatches"]) for r in scored.values())
-    p.h("A.2   Independent CPU checks")
-    p.p(f"Separate operand enumeration checked {len(a['splits'])} splits and {a['examples']:,} "
-        f"saved example labels, finding {overlap} overlapping ordered pairs. Of {len(scored)} "
+    p.h("A.2   Archived CPU checks")
+    usable = sum(r["usable"] for r in d.checks.values())
+    p.p(f"The stored evaluation checked {len(a['splits'])} splits and {a['examples']:,} "
+        f"saved example labels, finding {overlap} overlapping ordered pairs. "
+        + link(f"{REPO}/blob/main/reports/generated/verification.md", "Usable ranked scores")
+        + f" were available for {usable:,} examples. Of {len(scored)} "
         f"available checkpoints, {mismatch} disagreed with the archived correct count on either "
         f"split. Recomputed example predictions differed in {sample_errors} cases. The subset is "
         "limited to saved models. Agreement of the counts cannot establish agreement on every "
@@ -733,6 +753,56 @@ def appendix(p,d):
         + link(f"{REPO}/blob/main/src/fastgrok/config.py", "model configuration")
         + ", match the remaining training choices and retrain every paired method. For the "
         "embedding-only intervention, set scale_readout_with_embeddings = false explicitly.")
+
+
+def verification(p, d):
+    """Keep the original onset definition and report observed verification separately."""
+    p.page("Appendix B   How long until we know?")
+    p.p("The registered endpoint dates success at the beginning of a qualifying interval. "
+        "A researcher watching training can verify success only after the follow-up. We therefore "
+        "read the training counter at the first observation covering that interval. This is a "
+        "retrospective sensitivity analysis of the same selected comparisons [D].")
+    p.h("B.1   Two clocks on the same trajectory")
+    rows = []
+    for k, task in (("B", "One layer"), ("M", "One layer"), ("BP", "Two layers"), ("MP", "Two layers")):
+        for r in d.cells[k]:
+            v = d.checks[r["id"]]
+            rows.append([task, "AngularMuown" if k.startswith("B") else "Muon", r["seed"],
+                         f"{r['sustained']:,}", f"{v['verified']:,}", f"{r['wall']:.2f}",
+                         f"{v['verified_seconds']:.2f}"])
+    p.table(["Table 8", "Update rule", "Seed", "Start", "Verified", "Start (s)", "Verified (s)"],
+            rows, [78, 99, 46, 60, 67, 68, 86], size=8.2, row_h=14, left=2)
+    p.cap("Addition with the one-layer full batch or two-layer half-table setting from Table 3. "
+          "Start and Verified give update indices. A shorter wait to onset need not offset a more "
+          "expensive update during follow-up. See " +
+          link(f"{REPO}/blob/main/reports/generated/verification.md", "all comparisons and source links") + ".")
+    p.p(d.clock_comparison() + " The observed order can vary by seed. The counters do not "
+        "establish a difference in total runtime under controlled hardware conditions.")
+    p.h("B.2   What a final checkpoint can establish")
+    missed = [r for r in d.checks.values() if r["sustained"] is None]
+    late = sum(r["first_any"] is not None and r["first"] is None for r in missed)
+    p.p(f"Of {len(missed)} runs without a qualifying interval, {sum(r['terminal_pass'] for r in missed)} "
+        f"finished at or above 99% held-out accuracy. In {late}, the first observed crossing "
+        "came after the search deadline. A final accuracy cannot recover the onset or establish retention.")
+    controls = json.loads((ROOT / "results/2026-12-31/harmonic.json").read_bytes())["controls"]
+    parts = []
+    for c in controls:
+        test = c["test"]
+        if any(c[split][key] for split in ("train", "test")
+               for key in ("historical_formula_cpu_vs_reference", "direct_vs_reference")):
+            raise ValueError("Review disagreement in Harmonic decisions")
+        parts.append(f"{test['reference_correct']:,}/{test['n']:,}")
+    p.p("We selectively rechecked the " +
+        link(f"{REPO}/blob/main/results/2026-12-31/harmonic.json", "saved Harmonic controls") +
+        ". Squared distances computed by expanding norms can lose precision near a class vector. "
+        "For positive powers the nearest vector wins in exact arithmetic " +
+        link("https://arxiv.org/pdf/2502.01628#page=3", "(Baek et al., Eq. 2)") +
+        ". On CPU both distance implementations agreed with direct float64 differences for every pair. "
+        f"Held-out correct counts were {' and '.join(parts)} in order of increasing exponent. "
+        "This leaves training sensitivity unresolved.")
+    p.cap("For a fresh test, match the residual paths, initialization, clipping set and monitoring across all arms. "
+          "Use new run IDs and preserve the original comparison. See the " +
+          link(f"{REPO}/blob/main/reports/reviews/record-verification.md", "retraining handoff") + ".")
 
 
 def bibliography(p,d):
@@ -767,7 +837,7 @@ def bibliography(p,d):
         ("10","Hampton et al. (2026). Dissecting geometric constraints in grokking. Interaction-dependent acceleration in modular arithmetic.", "2611.03156"),
         ("11","SciPy. Exact binomial proportions and confidence limits.", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.binomtest.html"),
         ("12","Volchkov and Rivlin. Clip to Grok. Weight norm clipping for accelerated generalization.", "https://github.com/NiftyliuS/cliptogrok/blob/ae365513f6c4795dc1c8adf2815314b48e5d6832/cliptogrok.pdf"),
-        ("13","OpenAI. Transformer block in the original grok repository.", "https://github.com/openai/grok/blob/main/grok/transformer.py#L187-L215"),
+        ("13","OpenAI. Transformer block in the original grok repository.", "https://github.com/openai/grok/blob/3d64b1d8c1d595dd8ebdb7771998823f1b14c7b3/grok/transformer.py#L201-L236"),
         ("P","Original registration and amendments, including hypotheses H1 to H6.",f"{REPO}/blob/{d.rev}/reports/preregistration.md"),
         ("D",f"Reconstructed run index with raw paths and hashes. Archive revision {d.rev[:10]}.",f"{REPO}/blob/main/docs/data/audit.json"),
         ("I","Archived implementation of the data, model, loss, optimizer, trainer and diagnostics.",f"{REPO}/tree/{d.rev}/src/fastgrok"),
@@ -788,11 +858,11 @@ def main():
     fonts()
     d = Study()
     # Fix the release date to the study snapshot. SOURCE_DATE_EPOCH can override it.
-    date = datetime.fromtimestamp(int(os.environ.get("SOURCE_DATE_EPOCH","1798675200")),timezone.utc)
+    date = datetime.fromtimestamp(int(os.environ.get("SOURCE_DATE_EPOCH","1798761600")),timezone.utc)
     target = OUT / "paper.pdf"
     temp = target.with_suffix(".pdf.tmp")
     paper = Paper(temp, date.strftime("%d %B %Y"))
-    pages = (overview, methods, updates, endpoint, results, controls, examples, inference, bibliography, appendix)
+    pages = (overview, methods, updates, endpoint, results, controls, examples, inference, bibliography, appendix, verification)
     for section in pages:
         section(paper,d)
     paper.rule(paper.y)
@@ -809,16 +879,19 @@ def main():
     (OUT / "summary.md").write_text(
         f"# {TITLE}\n\n"
         f"{d.sentence()}\n\n"
+        f"{d.clock_comparison()} See [verification times and late crossings](generated/verification.md).\n\n"
         f"A sustained crossing requires every recorded evaluation for the next {d.horizon:,} "
         "updates to stay at or above 99% in these comparisons. A first crossing can disappear. "
         f"Of {s['runs']} archived summaries across all tasks and budgets, {d.first} reached 99% "
         f"by the deadline and {d.retained} met their configured retention rule. "
         f"{s['collapsed']} runs had an observed drop below 95% after a first 99% crossing. "
         f"{d.failure_message} [Failed run](../{d.cells['OF'][0]['source']}).\n\n"
-        f"The [CPU check](../results/audit/endpoints.json) covered "
+        f"The [archived CPU check](../results/audit/endpoints.json) covered "
         f"{len(d.endpoint_data['splits'])} splits and {len(d.endpoint_data['checkpoints'])} saved "
         "checkpoints. See [the checkpoint ledger](generated/endpoints.md) and [paper §8.3](paper.pdf#page=8) for accuracy on inputs whose reversal was also held out and the "
-        "[paired comparisons](generated/paired.md) for seed-level uncertainty.\n\n"
+        "[paired comparisons](generated/paired.md) for seed-level uncertainty. "
+        "The [new selective check](reviews/method-fidelity.md) found agreement on final Harmonic decisions. "
+        "The [monitoring check](generated/monitoring.md) distinguishes valid observations from logged rows.\n\n"
         "A [post hoc Fourier check](../results/audit/fourier.json) added frequency pairs in order "
         "of decreasing power, testing projected accuracy after each addition with numeric classes "
         f"and the full vocabulary. {d.fourier_check}\n\n"

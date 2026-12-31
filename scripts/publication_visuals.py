@@ -1,7 +1,7 @@
 """Rebuild publication visuals from the independent audit and original raw histories.
 
-Run from the checkout with 'uv run python scripts/publication_visuals.py'.
-This entry point never imports the training package. The browser uses software
+Use the CPU environment in docs/reproduction.md from the checkout root.
+This entry point never runs a model. The browser uses software
 rendering and reads the local files, so the public site works without a server.
 """
 
@@ -23,9 +23,9 @@ ART = ROOT / "assets" / "publication"
 DISPLAY = {
     "angular_muown": "AngularMuown variant", "go_muon": "Go-MUON variant",
     "muon": "Muon", "c_muon": "C-Muon", "adamw": "AdamW", "lion": "Lion",
-    "soap": "SOAP", "normuon": "NorMuon", "lean5": "Lean5",
-    "grokfast_ema": "Grokfast + AdamW", "egd_rsvd": "EGD-RSVD",
-    "gradnorm_adamw": "GradNorm + AdamW", "muon_hyperball": "MuonHyperball",
+    "soap": "SOAP", "normuon": "AdaptiveMuon (NorMuon run ID)", "lean5": "Unit-scale Muon (Lean5 run ID)",
+    "grokfast_ema": "Grokfast + AdamW", "egd_rsvd": "EGD-RSVD + AdamW",
+    "gradnorm_adamw": "Global gradient normalization + AdamW", "muon_hyperball": "MuonHyperball",
     "random_ortho": "Random orthogonal", "orthograd_sgd": "OrthoGrad + SGD",
     "orthograd_adamw": "OrthoGrad + AdamW",
 }
@@ -35,8 +35,10 @@ def example(s, failed):
     """Keep the target out of the prompt. S5 labels are b[a], meaning b after a."""
     prompt = s["prompt"].rsplit(" = ", 1)[0]
     if "perm[" in prompt:
-        # Preserve the input order while making composition unambiguous.
+        # Historical "a o b" printed input order. Current "b ∘ a" prints function order.
         first, second = re.findall(r"perm\[(\d+)\]", prompt)
+        if " ∘ " in prompt:
+            first, second = second, first
         prompt = f"perm[{first}] then perm[{second}]"
     assert s["correct"] == (s["prediction"] == s["ground_truth"])
     invalid = failed or any(not math.isfinite(rank["prob"]) for rank in s["top3"])
@@ -59,6 +61,8 @@ def display_name(cfg):
         parts.append(loss["name"].replace("_", " "))
     if "_centered_" in cfg["run_id"]:
         parts.append("centered diagnostic")
+    if cfg["model"]["spherical_residuals"]:
+        parts.append("spherical residuals")
     return " · ".join(parts)
 
 
@@ -78,7 +82,9 @@ def compact(row, raw):
         assert math.isclose(row["final"], raw["eval_history"][-1]["test_acc"], abs_tol=1e-6)
     if row["sustained"] is not None:
         assert row["sustained"] <= row["search"]
-        assert row["steps"] >= row["sustained"] + row["horizon"]
+        # The explorer shows a verification step. Require an actual observation there.
+        end = row["sustained"] + row["horizon"]
+        assert any(e["step"] == end for e in raw["eval_history"]), row["id"]
     # Keep the independent audit's group fingerprint across all publications.
     # Argmax still returns an integer when logits contain NaN. Retain the raw
     # run and its DNF but end all curves before the first nonfinite evaluation.
@@ -133,6 +139,7 @@ def build_archive():
     # Replay only the final diagnostics and samples from their actual time points.
     replay = focus[0][0]
     raw = json.loads((ROOT / replay["source"]).read_bytes())
+    assert raw["mech_history"][-1]["step"] == replay["steps"], "Replay needs separate diagnostic labels"
     replay["diagnostics"] = dict(
         wall=raw["total_train_wall_s"], hardware=raw["hardware"],
         mech=raw["mech_history"][-1], spectrum=raw["final_fourier"]["embed_spectrum"],
@@ -180,6 +187,16 @@ def screenshots(n_runs):
         assert page.evaluate("selected.at(-1).examples.every(e=>e[2]===null)")
         assert page.evaluate("selected.at(-1).curves.every(t=>t[0]<selected.at(-1).failedAt || t.slice(1).every(v=>v===null))")
         page.locator("#reset").click()
+        # A recorded zero is valid, but is outside the domain of a logarithmic axis.
+        page.evaluate("""() => {
+            selected = [RUNS.find(r => r.curves.some(t => t[4] === 0))];
+            $("metric").value = "4";
+            early = false;
+            update();
+        }""")
+        assert "first recorded zero loss" in page.locator("#chartnote").inner_text()
+        assert not re.search("NaN|Infinity", page.locator("#chart").inner_html())
+        page.locator("#reset").click()
         present = []
         for option in page.locator("#regime option").all():
             page.select_option("#regime", option.get_attribute("value"))
@@ -201,7 +218,22 @@ def screenshots(n_runs):
         page.goto((ROOT / "ui/live_dashboard.html").as_uri() + "?replay")
         page.wait_for_selector("#sampleBody tr")
         assert page.locator("#accPlot polyline").count() == 2
-        page.screenshot(path=ART / "dashboard.png")
+        assert page.locator("#sampleBody").inner_text().count(">99.99%") > 0
+        page.screenshot(path=ART / "dashboard.png", full_page=True)
+        # Exercise the live event handler offline without starting training or inference.
+        page.add_init_script("window.EventSource = class { constructor() { window.streamFixture = this; } }")
+        page.goto((ROOT / "ui/live_dashboard.html").as_uri())
+        def send(ev):
+            page.evaluate("ev=>streamFixture.onmessage({data:JSON.stringify(ev)})", ev)
+        event = dict(type="eval", run_id="fixture", method="test",
+                     metrics=dict(step=0, test_acc=.1, train_acc=.2, test_loss_fp64=2, train_loss_fp64=1))
+        send(event)
+        assert page.locator("#accPlot circle").count() == 2
+        send(dict(type="numerical_failure", run_id="fixture", step=3, reason="Nonfinite training loss"))
+        assert "Nonfinite training loss" in page.locator("#failure").inner_text()
+        assert page.locator("#kStep").inner_text() == "0"
+        send(dict(event, run_id="next"))
+        assert page.locator("#failure").is_hidden()
         browser.close()
         assert not errors, errors
 

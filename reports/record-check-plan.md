@@ -1,0 +1,11 @@
+# Independent checks of the screening records
+
+This retrospective check starts at [2cedfc3](https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer/tree/2cedfc3f7c3caec8253ab7c4c812d0cdbba8d295). It is separate from the [experimental registration](preregistration.md). It fixes the review questions before the new reconstruction. The registration, original logs, stage JSON and weights remain unchanged.
+
+* Read the original protocol and amendments against their Git dates. Derive which comparisons are eligible from settings, seeds, monitoring and exposure. Distinguish a missing run from a failed run. Never infer confirmation from the screening sample.
+* Reconstruct every recorded threshold from evaluation histories. Use the inclusive search deadline and follow-up interval in section 4. Check the evaluation grid, integer correct counts, training counters, post-crossing minima, collapse episodes, stopping and nonfinite values. Disclose discrepancies, including any sensitivity to the numerical precision of accuracy.
+* Rebuild ordered-pair partitions using the recorded split seed. Test held-out status, arithmetic or permutation labels, top prediction and correctness for all archived examples. Count reversed training pairs separately for addition. Check that method labels and side-by-side comparisons refer to the same inputs and actual settings.
+* Compare manuscripts, cards, reports, visualizations and interface behavior with those records and with original papers and code. Check how uncertainty, tuning, matched seeds and failures affect each hypothesis. Compare the inventory of figures and interactive views before and after regeneration.
+* Use CPU only. If an inconsistency remains after checking configuration, revision and evaluation step, run only a matching retained checkpoint that can resolve it. Keep new measurements separate. Identify unverifiable claims and any work requiring retraining. A final checkpoint cannot recover observations between samples.
+
+Report the evidence, corrections and limits under [reviews](reviews/). Check the complete test suite and rebuild the publications. Follow the [NeurIPS reporting guidance](https://neurips.cc/public/guides/PaperChecklist) on what others can reproduce.

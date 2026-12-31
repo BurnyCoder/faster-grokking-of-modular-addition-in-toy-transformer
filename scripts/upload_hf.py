@@ -1,8 +1,7 @@
 """Upload trained checkpoints, model cards, and example predictions to Hugging Face Collection.
 
 Global context:
-    Per workspace rules (`03-git-testing-environment.md`), uploads trained models into
-    one dedicated Hugging Face Collection under `BurnyCoder` with complete README model
+    Uploads trained models into one dedicated Hugging Face Collection with README model
     cards including example model inputs, predictions, and ground truth.
 """
 
@@ -16,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from huggingface_hub import HfApi
+from fastgrok.labels import caption, rounded_score
 
 
 def build_model_card(summary: dict[str, Any], repo_id: str) -> str:
@@ -31,7 +31,7 @@ def build_model_card(summary: dict[str, Any], repo_id: str) -> str:
             return f"apply perm[{pair[1]}] then perm[{pair[2]}]"
         return label
     sample_rows = "\n".join(
-        f"| `{question(s)}` | `{s['prediction']}` | `{s['ground_truth']}` | `{s['top3'][0]['prob']:.4f}` | {'OK' if s['correct'] else 'MISS'} |"
+        f"| `{question(s)}` | `{s['prediction']}` | `{s['ground_truth']}` | `{rounded_score(s['top3'][0]['prob'])}` | {'OK' if s['correct'] else 'MISS'} |"
         for s in samples
     )
     w95_str = f"{stab['w_sustained_95']:.2f} s" if stab["w_sustained_95"] is not None else "DNF"
@@ -45,15 +45,48 @@ def build_model_card(summary: dict[str, Any], repo_id: str) -> str:
     )
     repo = "https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer"
     training = cfg["train"]
+
+    def first_held_out(percent: int) -> str:
+        """Explain a missing in-budget crossing even when the final model scores well."""
+        first = stab[f"t_first_{percent}"]
+        if first is not None:
+            return f"{first:,}"
+        late = next((v["step"] for v in summary["eval_history"]
+                     if v["step"] > training["search_budget"] and v["test_acc"] >= percent / 100), None)
+        return "never observed" if late is None else f"outside budget at {late:,}"
+
     low = [v["test_acc"] < .95 for v in summary["eval_history"] if stab["t_first_99"] is not None and v["step"] >= stab["t_first_99"]]
     episodes = sum(x and (i == 0 or not low[i-1]) for i,x in enumerate(low))
-    family = ("Local pre-LayerNorm variant. Its residual path differs from the original Power and Grokfast implementations."
-              if cfg["model"]["name"] == "power_2l" else "One-layer bias-free transformer with ReLU and no LayerNorm.")
+    if cfg["model"]["name"] == "power_2l":
+        family = ("The archived two-layer baseline uses pre-LayerNorm and adds attention to the raw residual stream. "
+                  "[Power et al.](https://github.com/openai/grok/blob/3d64b1d8c1d595dd8ebdb7771998823f1b14c7b3/grok/transformer.py#L201-L236) use post-normalization. "
+                  "[Grokfast](https://github.com/ironjr/grokfast/blob/93b2248e351d4bb9e4dda8ac32a6999b8970404b/main.py#L16-L40) adds attention to the normalized input.")
+    else:
+        family = ("One-layer bias-free transformer with ReLU and no LayerNorm. "
+                  "Compare [Nanda et al.](https://arxiv.org/abs/2301.05217) and [Janati et al.](https://arxiv.org/abs/2608.07436).")
+    # The paper dates a sustained event at its start. The first possible
+    # verification depends on the observation schedule recorded in this run.
+    start = stab["t_sustained_99"]
+    verification = "No qualifying interval"
+    if start is not None:
+        end = next(row for row in summary["eval_history"]
+                   if row["step"] >= start + training["stability_horizon"])
+        verification = f"{end['train_wall_s']:.2f} s at update {end['step']:,}"
+    task = cfg["task"]
+    rule = {
+        "s5_power": "Apply the first permutation and then the second. IDs follow lexicographic order.",
+        "mod_div_power": "Divide modulo the prime using a nonzero second operand.",
+        "random_label_nanda": "The targets are independent random labels.",
+    }.get(task["name"], "Add the operands modulo the table size. A reversed training pair can reveal the same sum.")
+    size = task["modulus"] * (task["modulus"] - int(task["name"] == "mod_div_power"))
+    cut = int(size * task["train_fraction"])
+    tag = task["name"].replace("_", "-")
     return f"""---
 license: mit
 tags:
   - grokking
-  - modular-addition
+  - {tag}
+  - {"modular-addition" if tag.startswith("mod-add") else "group-composition" if tag.startswith("s5") else "modular-division" if tag.startswith("mod-div") else "control"}
   - toy-transformer
   - mechanistic-interpretability
   - pytorch
@@ -65,26 +98,29 @@ Trained checkpoint from **Faster Grokking of Modular Addition in Toy Transformer
 
 ## Scope and limitations
 
-This is a screening checkpoint for research on small algorithmic tasks. It predicts one token from an ordered operand pair. The token for the answer is withheld. The held-out split was monitored during development and may contain reversals of training examples. These observations cannot establish a state-of-the-art result or a causal mechanism.
+This is a screening checkpoint for research on small algorithmic tasks. It predicts one token from an ordered operand pair. The answer is withheld. {rule} The held-out split was monitored during development. These observations cannot establish a state-of-the-art result or a causal mechanism.
 
-{family} See the [implementation]({repo}/tree/main/src/fastgrok), [registration]({repo}/blob/main/reports/preregistration.md), [audit]({repo}/blob/main/reports/reviews/independent.md) and [raw evaluation history](https://huggingface.co/{repo_id}/blob/main/results.json).
+{family} See the [historical implementation]({repo}/tree/6e787db2fc44dc035f4628dce78a4bab738daaf8/src/fastgrok), [registration]({repo}/blob/main/reports/preregistration.md), [method sources]({repo}/blob/main/reports/literature-review.md), [verification times]({repo}/blob/main/reports/generated/verification.md) and [raw evaluation history](https://huggingface.co/{repo_id}/blob/main/results.json).
 
 ## Configuration and recorded metrics
 
 - **Run ID:** `{summary['run_id']}` (Stage `{summary['stage']}`, Track `{summary['track']}`)
-- **Method:** `{summary['method_label']}`
-- **Task:** `{cfg['task']['name']}` (operand alphabet size {cfg['task']['modulus']}, train fraction {cfg['task']['train_fraction']}, batch size {cfg['task']['batch_size'] or 'full'})
+- **Method:** `{caption(summary['method_label'])}`
+- **Task:** `{task['name']}` (element count {task['modulus']}, requested fraction {task['train_fraction']}, batch size {task['batch_size'] or 'full'})
+- **Ordered pairs:** {cut:,} training and {size-cut:,} held out
 - **Architecture:** `{cfg['model']['name']}` (`layers={cfg['model']['num_layers']}`, `d_model={cfg['model']['d_model']}`, `heads={cfg['model']['num_heads']}`, `params={summary['num_parameters']:,}`)
 - **Loss:** `{cfg['loss']['name']}`
 - **Seed:** `{cfg['train']['seed']}`
 - **T_train99:** `{stab['t_train_99']}`
-- **T_first95 / T_first99:** `{stab['t_first_95']}` / `{stab['t_first_99']}`
+- **T_first95 / T_first99:** `{first_held_out(95)}` / `{first_held_out(99)}`
 - **T_sustained95 / T_sustained99:** `{t95_str}` / `{t99_str}`
-- **Wall-Clock to Sustained 95% / 99%:** `{w95_str}` / `{w99_str}` (`{summary['ms_per_step']:.3f}` ms/step)
+- **Recorded training time to start of sustained 95% / 99%:** `{w95_str}` / `{w99_str}` (run average `{summary['ms_per_step']:.3f}` ms/step)
+- **Training counter through verification of 99%:** {verification}
+- **Checkpoint update:** {summary['steps_executed']:,}
 - **Evaluations below 95% after first 99%:** {sum(low)} in {episodes} consecutive episodes (minimum accuracy {min_post_str})
 - **Final Train / Test Accuracy:** `{100.0 * stab['final_train_acc']:.2f}%` / `{100.0 * stab['final_test_acc']:.2f}%`
 
-T denotes an update index. W denotes recorded training seconds to that update, excluding follow-up. A sustained event starts by update {training['search_budget']:,} and meets the threshold at every recorded evaluation for {training['stability_horizon']:,} more updates. DNF means no qualifying event by that deadline. Brief dips between checks are possible. The final model can differ from the model at the crossing.
+T denotes an update index. T_train99 covers all recorded training evaluations. Eligible first held-out crossings and sustained starts must occur by update {training['search_budget']:,}. A sustained event meets the threshold at every recorded evaluation for {training['stability_horizon']:,} more updates. DNF means no qualifying window. Drops are counted only after an eligible 99% crossing. The counters exclude separate evaluation and diagnostic work. The historical [monitoring schedule]({repo}/blob/main/reports/generated/monitoring.md) could miss transient dips. The final model can differ from the model at the crossing.
 
 Use the [local dashboard]({repo}/blob/main/docs/reproduction.md) with the matching weights and metadata. The score below is the archived top softmax score, without calibration.
 

@@ -4,6 +4,8 @@
 
 ## Which conclusions survive?
 
+The [independent comparison](../generated/verification.md) shows why the time of a threshold crossing and the time a researcher can establish retention answer different questions. On one layer, AngularMuown had a lower median training counter than Muon at onset and a higher one through verification. Neither counter measures total elapsed time. The [hypothesis review](../reviews/record-verification.md#registered-questions) explains what remains unresolved.
+
 * [The pilot](stage1/learnings.md) crossed the target but failed the sustained criterion. A threshold crossing alone is weak evidence of a stable solution. A later qualifying window can also follow a collapse.
 * [Single-seed baseline tuning](stage2/learnings.md) changed the result for ordinary AdamW. An independent sample is needed to evaluate settings selected on these data. Independent random labels provided a useful limited control.
 * [Candidate selection](stage3/learnings.md) identified AngularMuown as a promising one-layer configuration. One nominal replication of GO-MUON SVD with stock cross-entropy changed from success to failure. Neither identical seeds nor equal rounded scores imply identical training dynamics.

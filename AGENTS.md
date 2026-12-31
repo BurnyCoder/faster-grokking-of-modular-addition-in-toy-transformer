@@ -2,9 +2,9 @@
 
 ## Evidence and scope
 
-Start in this repository. Read [the research plan](reports/plan.md), [registration](reports/preregistration.md) and [run matrix](reports/runs.md). Keep the registration, historical logs, stage result files and checkpoints intact. A correction belongs in a dated report or a new experimental version. The [audit protocol](reports/audit-protocol.md) explains the retrospective checks. The [technical review](reports/reviews/technical-audit.md) identifies code paths that differ from the original runs.
+Start in this repository. Read [the research plan](reports/plan.md), [registration](reports/preregistration.md) and [run matrix](reports/runs.md). Keep the registration, historical logs, stage result files and checkpoints intact. A correction belongs in a dated report or a new experimental version. For the independent reconstruction see the [scope](reports/record-check-plan.md), [claims and evidence](reports/reviews/record-verification.md), [method comparison](reports/reviews/method-fidelity.md) and [monitoring changes](reports/reviews/monitoring-fidelity.md). The [earlier protocol](reports/audit-protocol.md) and [earlier code review](reports/reviews/technical-audit.md) are historical documents.
 
-Use [the CPU installation](docs/reproduction.md) for audit work. Disable accelerators for tests, scoring and rendering. Treat the [future training campaign](reports/reviews/independent.md#handoff-for-retraining) as separate work. Do not mix corrected models, measurement policies, or diagnostic checks with the original screening groups.
+Use [the CPU installation](docs/reproduction.md) for audit work. Disable accelerators for tests, scoring and rendering. Rebuilding the publication requires no checkpoint inference. Write any new selective checks to a separate dated location. Treat the [future training campaign](reports/reviews/record-verification.md#handoff-for-retraining) as separate work. Do not mix corrected models, measurement policies, or diagnostic checks with the original screening groups.
 
 ## Experiments and publication
 

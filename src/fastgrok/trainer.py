@@ -1,7 +1,8 @@
 """Training, evaluation and logging for CPU or CUDA.
 
 Timed updates exclude diagnostics and post-update training accuracy checks.
-Earlier records used a different monitoring protocol. See the technical review.
+Earlier records used a different monitoring protocol and could stop early.
+See reports/preregistration.md §4 and reports/reviews/monitoring-fidelity.md.
 """
 
 from __future__ import annotations
@@ -164,7 +165,7 @@ def compute_next_verified_target(
     search_budget: int,
     stability_horizon: int,
 ) -> Optional[int]:
-    """Compute exact earliest unbroken >=99% suffix crossing + stability_horizon (Review #2 C5).
+    """Schedule an extra evaluation at the end of the current qualifying streak.
 
     Local explanation:
         Walks backward from the latest eval: if latest `test_acc < 0.99`, returns `None`
@@ -307,6 +308,16 @@ def _train_and_export(
     batch_size = min(n_train, batch_size)
     is_full_batch = batch_size == n_train
     steps_per_epoch = n_train // batch_size if cfg.task.drop_last else math.ceil(n_train / batch_size)
+    remainder = 0 if cfg.task.drop_last else n_train % batch_size
+
+    def short_batches(step: int) -> int:
+        """One short final batch per completed permutation when drop_last is false."""
+        return step // steps_per_epoch if remainder else 0
+
+    def examples_seen(step: int) -> int:
+        """Count actual training examples, including any partially completed epoch."""
+        return step * batch_size - short_batches(step) * (batch_size - remainder)
+
     need_aux = cfg.loss.name in ("harmonic", "r2g")
     readout_w = get_readout_weight(model)
 
@@ -383,6 +394,18 @@ def _train_and_export(
         start_step = int(meta["step"])
         if comp_opt.step_idx != start_step or start_step >= cfg.train.total_budget:
             raise ValueError("Inconsistent checkpoint step or continuation budget")
+        # A longer budget may inherit extra observations, never fictitious ones.
+        # Enforce the requested cadence over the entire prefix and preserve the
+        # original trigger rule. See reports/preregistration.md §4.
+        history = meta["eval_history"]
+        compute_stability_metrics(history, prior.train.search_budget, prior.train.stability_horizon)
+        if not history or history[-1]["step"] != start_step or history[-1]["train_wall_s"] != meta["train_wall_s"]:
+            raise ValueError("Checkpoint history disagrees with saved step or timer")
+        observed = {row["step"] for row in history}
+        if prior.train.train_drop_trigger_acc != cfg.train.train_drop_trigger_acc or any(
+            _should_eval(s, cfg, None) and s not in observed for s in range(start_step + 1)
+        ):
+            raise ValueError("Resume requires compatible evaluation cadence and training-drop threshold")
         eval_history.extend(meta["eval_history"])
         mech_history = list(meta["mech_history"])
         train_wall_s = float(meta["train_wall_s"])
@@ -416,7 +439,8 @@ def _train_and_export(
         model.train()
         rec = {
             "step": step,
-            "epoch": float(step) / steps_per_epoch,
+            "epoch": examples_seen(step) / n_train,
+            "examples_seen": examples_seen(step),
             "train_wall_s": float(wall_s),
             "train_acc": float(tr_corr) / float(n_train),
             "test_acc": float(te_corr) / float(n_test),
@@ -536,9 +560,19 @@ def _train_and_export(
             cuda_graph = None
             effective_mode = "gpu_resident"
 
-    memorized = any(r["train_acc"] >= 0.99 for r in eval_history)
+    if stream_state is None:
+        train_correct = [round(eval_history[0]["train_acc"] * n_train)]
+    else:
+        train_correct = stream_state.get("train_correct_by_step")
+        if train_correct is None or len(train_correct) != start_step + 1:
+            raise ValueError("Resume needs the complete per-update training monitor")
+        if any(not 0 <= c <= n_train for c in train_correct) or any(
+            train_correct[r["step"]] != round(r["train_acc"] * n_train) for r in eval_history
+        ):
+            raise ValueError("Training monitor disagrees with saved evaluation history")
+    first_train = next((i for i, count in enumerate(train_correct) if 100 * count >= 99 * n_train), None)
     first_99_seen = any(r["test_acc"] >= 0.99 and r["step"] <= cfg.train.search_budget for r in eval_history)
-    early_stop_target = compute_next_verified_target(eval_history, cfg.train.search_budget, cfg.train.stability_horizon)
+    verification_step = compute_next_verified_target(eval_history, cfg.train.search_budget, cfg.train.stability_horizon)
     actual_steps_executed = start_step
 
     model.train()
@@ -551,9 +585,9 @@ def _train_and_export(
         actual_steps_executed = step
         is_mech_step = cfg.train.mech_eval_every > 0 and (
             (step % cfg.train.mech_eval_every == 0)
-            or (early_stop_target is not None and step == early_stop_target)
+            or step == verification_step or step == cfg.train.total_budget
         )
-        raw_geom_before_step: Optional[dict[str, float]] = None
+        raw_geom_before_step: Optional[dict[str, float | None]] = None
 
         if cuda_graph is not None:
             cuda_graph.replay()
@@ -586,25 +620,22 @@ def _train_and_export(
 
             comp_opt.step()
 
-        do_cadence = _should_eval(step, cfg, early_stop_target)
-        if do_cadence or is_mech_step or memorized:
-            # Close pure training-step timing chunk ONCE at eval boundary (Review #2 M1).
-            if device.type == "cuda":
-                torch.cuda.synchronize(device)
-            train_wall_s += time.perf_counter() - chunk_t0
+        do_cadence = _should_eval(step, cfg, verification_step)
+        # Stop the update clock before checking the entire training split.
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        train_wall_s += time.perf_counter() - chunk_t0
 
-            # At cadence _evaluate already scores this state. Between evaluations
-            # check every update after first observed memorization, even for
-            # minibatches. Never mix pre-update features and post-update weights.
-            drop_happened = (
-                memorized and not do_cadence
-                and _training_accuracy(model, dataset, cfg.loss) < cfg.train.train_drop_trigger_acc
-            )
-
+        # A first training crossing can fall between scheduled test evaluations.
+        # Monitor from initialization so a relapse on the next step is observable.
+        drop_happened = False
+        if not do_cadence:
+            train_acc = _training_accuracy(model, dataset, cfg.loss)
+            drop_happened = first_train is not None and train_acc < cfg.train.train_drop_trigger_acc
+        if do_cadence or drop_happened or is_mech_step:
             if do_cadence or drop_happened:
                 rec = _evaluate(step, train_wall_s, trigger_reason="train_drop" if drop_happened else "cadence")
-                if rec["train_acc"] >= 0.99:
-                    memorized = True
+                train_acc = rec["train_acc"]
                 if rec["test_acc"] >= 0.99 and step <= cfg.train.search_budget:
                     first_99_seen = True
 
@@ -621,11 +652,11 @@ def _train_and_export(
                     )
 
                 # Update earliest unbroken >=99% suffix target cleanly inside eval block (Review #2 C5).
-                early_stop_target = compute_next_verified_target(
+                verification_step = compute_next_verified_target(
                     eval_history, cfg.train.search_budget, cfg.train.stability_horizon
                 )
 
-                if step <= 500 or step % 500 == 0 or drop_happened or (early_stop_target is not None and step >= early_stop_target):
+                if step <= 500 or step % 500 == 0 or drop_happened or step in (verification_step, cfg.train.total_budget):
                     logger.info(
                         "step=%d (ep=%.1f) | wall=%.3fs | train_acc=%.4f test_acc=%.4f | tr_loss=%.3e te_loss=%.3e [%s]",
                         step,
@@ -650,12 +681,14 @@ def _train_and_export(
                     )
 
             if is_mech_step:
-                geom = raw_geom_before_step if raw_geom_before_step is not None else compute_geometry_diagnostics(model)
+                # Graph replay cannot expose an unmodified pre-update gradient.
+                geom = raw_geom_before_step or compute_geometry_diagnostics(model, include_gradient=False)
                 fourier = compute_fourier_diagnostics(model, dataset, loss_cfg=cfg.loss)
                 with torch.no_grad():
                     tr_lg = predict_logits(model, dataset.train_inputs[: min(1024, n_train)], loss_cfg=cfg.loss)
                 ce_err = compute_ce_zero_sum_error(tr_lg, dataset.train_targets[: min(1024, n_train)])
-                mech_rec = {"step": step, **geom, **ce_err, **{k: v for k, v in fourier.items() if k != "embed_spectrum"}}
+                mech_rec = {"step": step, "geometry_weights_step": step - int(raw_geom_before_step is not None),
+                            **geom, **ce_err, **{k: v for k, v in fourier.items() if k != "embed_spectrum"}}
                 _strict_json(mech_rec, "diagnostics")
                 mech_history.append(mech_rec)
                 _post_telemetry(
@@ -669,21 +702,17 @@ def _train_and_export(
                     },
                 )
 
-            # Stop immediately once an unbroken >=99% suffix from s <= search_budget has survived full H_min!
-            if early_stop_target is not None and step >= early_stop_target:
-                stab_now = compute_stability_metrics(eval_history, cfg.train.search_budget, cfg.train.stability_horizon)
-                if stab_now["t_sustained_99"] is not None:
-                    logger.info(
-                        "Verified sustained >=99%% crossing at step=%d through horizon=%d; stopping cleanly.",
-                        stab_now["t_sustained_99"],
-                        step,
-                    )
-                    break
+            # §4 specifies the full budget even after a qualifying window.
+            # Later drops affect full-run stability, not an already completed window.
+            if step == verification_step:
+                logger.info("Verified sustained >=99%% through step=%d. Continuing scheduled follow-up.", step)
 
-            # Resume pure training-step timer after evaluation/diagnostics complete.
-            if device.type == "cuda":
-                torch.cuda.synchronize(device)
-            chunk_t0 = time.perf_counter()
+        train_correct.append(round(train_acc * n_train))
+        if first_train is None and train_acc >= 0.99:
+            first_train = step
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        chunk_t0 = time.perf_counter()
 
     # Finalize timing if loop exited without hitting an eval boundary on the last step.
     if not eval_history or eval_history[-1]["step"] != actual_steps_executed:
@@ -692,20 +721,23 @@ def _train_and_export(
         train_wall_s += time.perf_counter() - chunk_t0
         _evaluate(actual_steps_executed, train_wall_s, trigger_reason="final")
 
-    final_geom = compute_geometry_diagnostics(model)
-    # Review #3 Minor #5: reuse pre-step unmutated nlm_grad_weight_cos from final mech_history entry if aligned.
+    final_geom = compute_geometry_diagnostics(model, include_gradient=False)
+    # Compare gradients only to the same parameters that produced them.
     if mech_history and int(mech_history[-1].get("step", -1)) == actual_steps_executed:
-        final_geom["nlm_grad_weight_cos"] = float(mech_history[-1]["nlm_grad_weight_cos"])
+        final_geom["nlm_grad_weight_cos"] = mech_history[-1]["nlm_grad_weight_cos"]
+        if final_geom["nlm_grad_weight_cos"] is not None:
+            final_geom["nlm_weights_step"] = actual_steps_executed - 1
     final_fourier = compute_fourier_diagnostics(model, dataset, loss_cfg=cfg.loss)
     final_samples = sample_predictions(model, dataset, num_samples=12, loss_cfg=cfg.loss)
-    stability = compute_stability_metrics(eval_history, cfg.train.search_budget, cfg.train.stability_horizon)
+    stability = compute_stability_metrics(eval_history, cfg.train.search_budget, cfg.train.stability_horizon,
+                                          first_train_99_step=first_train)
     ms_per_step = 1000.0 * train_wall_s / max(actual_steps_executed, 1)
     flops_per_step = estimate_step_flops(cfg.model, dataset.seq_len, dataset.num_classes, batch_size, cfg.optimizer)
-    flops_to_grok = (
-        flops_per_step * float(stability["t_sustained_99"])
-        if stability["t_sustained_99"] is not None
-        else None
-    )
+    crossing = stability["t_sustained_99"]
+    flops_to_grok = None if crossing is None else flops_per_step * crossing
+    if crossing is not None and short_batches(crossing):
+        short_cost = estimate_step_flops(cfg.model, dataset.seq_len, dataset.num_classes, remainder, cfg.optimizer)
+        flops_to_grok -= short_batches(crossing) * (flops_per_step - short_cost)
 
     summary = {
         "run_id": cfg.run_id,
@@ -715,13 +747,20 @@ def _train_and_export(
         "config": cfg.to_dict(),
         "effective_execution_mode": effective_mode,
         "effective_device": device.type,
-        "monitoring": "full_train_each_update_after_observed_memorization",
+        "monitoring": "full_train_each_update_from_initialization",
+        "train_correct_by_step": train_correct,
+        "train_size": n_train,
+        "first_train_99_step": first_train,
+        "stopping_rule": "full_search_budget_plus_stability_horizon",
+        "resumed_at_step": start_step if cfg.train.resume_from else None,
         "compile_warmup_s": float(compile_warmup_s),
         "steps_executed": int(actual_steps_executed),
         "steps_per_epoch": float(steps_per_epoch),
+        "examples_seen": examples_seen(actual_steps_executed),
         "total_train_wall_s": float(train_wall_s),
         "ms_per_step": float(ms_per_step),
         "flops_per_step": float(flops_per_step),
+        "flops_basis": "nominal full minibatch estimate, with short batches included at actual size in the total",
         "flops_to_sustained_99": flops_to_grok,
         "num_parameters": int(sum(p.numel() for p in model.parameters())),
         "stability": stability,
@@ -772,6 +811,7 @@ def _train_and_export(
             final_samples,
             {
                 "device": device.type, "mode": effective_mode,
+                "train_correct_by_step": train_correct,
                 "generator": mb_gen.get_state(), "permutation": perm_idx.cpu(),
                 "cursor": mb_cursor, "cpu_rng": torch.get_rng_state(),
                 "cuda_rng": torch.cuda.get_rng_state(device) if device.type == "cuda" else None,

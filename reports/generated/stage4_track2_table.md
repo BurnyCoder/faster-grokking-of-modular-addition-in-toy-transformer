@@ -9,7 +9,7 @@
 | mod_add_nanda · 30% · 2 | Track 2B (1/16+NormReadout): AdamW (lr=1e-3, wd=0.0) + log1p-CE | 101 / 102 / 103 | 210 / 190 / 180 | 6,000 + 5,000 | 193.3 | 2.43 | 0 | 0 |
 | mod_add_nanda · 30% · 2 | Track 2B (1/16+NormReadout): AdamW (lr=3e-3, wd=1.0) + log1p-CE | 101 / 102 / 103 | DNF / DNF / DNF | 6,000 + 5,000 | 6,000.0 | — | 3 | 3 |
 | mod_add_nanda · 30% · 2 | Track 2B (1/16+NormReadout): CandB AngularMuown (PE5, lr=0.10, wd=0.50) + log1p-CE | 101 / 102 / 103 | DNF / DNF / DNF | 6,000 + 5,000 | 6,000.0 | — | 3 | 3 |
-| mod_add_nanda · 30% · 2 | Track 2B (1/16+NormReadout): CandB-RunnerUp C-Muon (PE5, lr=0.06, wd=0.50) + log1p-CE | 101 / 102 / 103 | 90 / 80 / 90 | 6,000 + 5,000 | 86.7 | 2.82 | 0 | 0 |
+| mod_add_nanda · 30% · 2 | Track 2B (1/16+NormReadout): Candidate B alternative C-Muon (PE5, lr=0.06, wd=0.50) + log1p-CE | 101 / 102 / 103 | 90 / 80 / 90 | 6,000 + 5,000 | 86.7 | 2.82 | 0 | 0 |
 | mod_add_nanda · 30% · 2 | Track 2B (1/16+NormReadout): Muon (PE5, lr=0.10, wd=0.50) + log1p-CE | 101 / 102 / 103 | 60 / 60 / 60 | 6,000 + 5,000 | 60.0 | 1.69 | 0 | 0 |
 
 ¹ Seconds to the qualifying start are summarized only for groups in which every run qualified. DNF means no recorded sustained crossing within budget. Restricted means count such runs at the search deadline. Repeated settings on one seed do not give independent samples.

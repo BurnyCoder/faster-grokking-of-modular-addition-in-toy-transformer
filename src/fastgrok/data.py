@@ -1,12 +1,11 @@
 """Algebraic datasets split by ordered pair on the requested device.
 
 Global context:
-    Generates canonical modular-addition datasets matching Nanda et al. (2023,
-    arXiv:2301.05217; `Na00s/muon-grokking/data.py`) and Power et al. (2022,
-    arXiv:2201.02177; `NiftyliuS/cliptogrok/datasets.py`), plus mandatory
-    non-commutative controls (S5 permutation composition, modular division mod 97)
-    and a random-label negative control. An addition pair and its reversal
-    can fall in different partitions. This is not a split by unordered pair.
+    Local task variants follow https://arxiv.org/abs/2301.05217 and
+    https://arxiv.org/abs/2201.02177. See the upstream operand grids at
+    https://github.com/NiftyliuS/cliptogrok/blob/main/datasets.py.
+    An addition pair and its reversal can fall in different partitions.
+    Division excludes zero denominators. Only S5 here is a non-abelian group.
 """
 
 from __future__ import annotations
@@ -60,8 +59,8 @@ def _build_s5_tables() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         Enumerates all 5! = 120 permutations in lexicographic order and maps each
         ordered pair (a, b) to the index of their composition b[a] (non-abelian).
     Global context:
-        Matches `NiftyliuS/cliptogrok/datasets.py::permutation_s5_data` and
-        Power et al. (2022, arXiv:2201.02177) / Yildirim (2026, arXiv:2603.05228 Table 4).
+        Matches the actual indexing in the reference implementation.
+        https://github.com/NiftyliuS/cliptogrok/blob/main/datasets.py#L38-L53
     """
     perms = [np.array(p, dtype=np.int64) for p in itertools.permutations(range(5))]
     perm_to_idx = {tuple(p.tolist()): idx for idx, p in enumerate(perms)}

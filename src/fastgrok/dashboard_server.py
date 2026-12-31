@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastgrok.config import ExperimentConfig, configure_determinism_and_precision
 from fastgrok.data import build_dataset
 from fastgrok.losses import prediction_probabilities, predict_logits
+from fastgrok.metrics import require_finite
 from fastgrok.models import build_model
 from fastgrok.trainer import sample_predictions
 
@@ -129,7 +130,8 @@ def create_app(checkpoint_root: Optional[Path] = None) -> FastAPI:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         cfg = ExperimentConfig.from_dict(meta["config"])
         device = configure_determinism_and_precision(0)
-        _log(f"Building dataset ({cfg.task.name}, p={cfg.task.modulus}) on {device}...")
+        domain = "permutation indices" if cfg.task.name.startswith("s5") else f"p={cfg.task.modulus}"
+        _log(f"Building dataset ({cfg.task.name}, {domain}) on {device}...")
         dataset = build_dataset(cfg.task, device=device)
         # A query must use the exact tokens entered. In particular 1 maps to 1 in
         # modular division, and 0 is an invalid denominator rather than an alias for 1.
@@ -153,12 +155,21 @@ def create_app(checkpoint_root: Optional[Path] = None) -> FastAPI:
         gt = int(dataset.all_targets[index])
         split = "train" if bool(dataset.train_mask[index]) else "held out"
 
-        with torch.no_grad():
-            logits = predict_logits(model, inp, cfg.loss)
-            probs = prediction_probabilities(logits, cfg.loss)[0]
-            top_i = probs.argsort(stable=True, descending=True)[:5]
-            top_p = probs[top_i]
-        pred = int(logits[0].argmax().item())
+        try:
+            with torch.no_grad():
+                logits = predict_logits(model, inp, cfg.loss)[0]
+                require_finite(logits, "query logits")
+                probs = prediction_probabilities(logits, cfg.loss)
+                require_finite(probs, "query probabilities")
+                # Rank before probability rounding. Stable order breaks ties like argmax.
+                # https://docs.pytorch.org/docs/stable/generated/torch.argsort.html
+                top_i = logits.argsort(stable=True, descending=True)[:5]
+                top_p = probs[top_i]
+                examples = sample_predictions(model, dataset, num_samples=6, loss_cfg=cfg.loss)
+        except FloatingPointError as exc:
+            _log(f"ERROR: {exc}")
+            return JSONResponse({"ok": False, "error": str(exc), "logs": logs}, status_code=422)
+        pred = int(top_i[0].item())
         _log(f"Result ({split}): {dataset.format_example(inp[0], gt, pred=pred)} (p={float(probs[pred]):.6f})")
         return JSONResponse(
             {
@@ -168,7 +179,7 @@ def create_app(checkpoint_root: Optional[Path] = None) -> FastAPI:
                 "prediction": pred,
                 "correct": pred == gt,
                 "top5": [{"class": int(top_i[k]), "prob": float(top_p[k])} for k in range(top_i.shape[-1])],
-                "batch_samples": sample_predictions(model, dataset, num_samples=6, loss_cfg=cfg.loss),
+                "batch_samples": examples,
                 "logs": logs,
             }
         )

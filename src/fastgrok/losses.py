@@ -1,4 +1,4 @@
-"""Numerically verified loss functions and auxiliary geometric regularizers.
+"""Classification objectives and auxiliary geometric regularizers.
 
 Global context:
     Implements:
@@ -6,13 +6,12 @@ Global context:
         reproduction of float32 Softmax Collapse & Muon post-grokking collapse).
       - `accurate_cross_entropy`: Barron et al. (2026, arXiv:2610.31642) & Hampton et al.
         (2026, arXiv:2611.03156 §S6.1) cancellation-resistant `softplus(logsumexp)` using
-        exact non-target gather (zero `-inf` masking -> zero autograd NaNs; generalizes
-        Janati et al., 2026, arXiv:2608.07436 App. J.1 `log1p` CE).
-      - `float64_cross_entropy`: exact IEEE-754 float64 reference control.
+        a non-target gather. Compare Janati et al., 2026, arXiv:2608.07436 App. J.1.
+      - `float64_cross_entropy`: float64 loss on previously computed logits.
       - `stablemax_cross_entropy`: Prieto et al. (2025, arXiv:2501.04697 Eqs. 5-6).
       - `harmonic_loss`: Baek et al. (2025, arXiv:2502.01628 Eq. 2).
       - `r2g_repulsion_loss`: Tao et al. (2026, arXiv:2612.26251 Eq. 3) adapted with exact
-        derangements, batch-size normalization, and input-only token values (zero target leak).
+        cyclic derangements, batch averaging, and input-only token values.
 """
 
 from __future__ import annotations
@@ -45,9 +44,9 @@ def accurate_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torch
         and evaluates `softplus(m_neg) = log1p(exp(m_neg))` using stable branch switching
         (`log1p(exp(x))` for x <= 0, `x + log1p(exp(-x))` for x > 0).
     Global context:
-        Implements Barron et al. (2026, arXiv:2610.31642) / Hampton et al. (2026,
-        arXiv:2611.03156 §S6.1) — curing the float32 margin-16 gradient cancellation that
-        causes Muon post-grokking collapse (Janati et al., 2026, arXiv:2608.07436 §4.4).
+        See https://arxiv.org/pdf/2610.31642 Eq. 6 and https://arxiv.org/pdf/2608.07436
+        Appendix J. The critical margin depends on precision and the other scores.
+        This rearrangement alone does not guarantee retention.
     """
     B, C = logits.shape
     # Gather true-class logit z_y of shape (B, 1).
@@ -60,7 +59,7 @@ def accurate_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torch
     z_other = logits.gather(dim=-1, index=other_idx)
     # Margin difference delta_j = z_j - z_y; negative log-margin x = logsumexp(delta).
     x = torch.logsumexp(z_other - z_y, dim=-1)
-    # Exact branch-free softplus using torch.log1p (accurate down to float32 underflow ~1e-38).
+    # Evaluate softplus without overflowing either exponential. Very small values can underflow.
     loss_per_sample = torch.where(
         x > 0.0,
         x + torch.log1p(torch.exp(-x.clamp(min=0.0))),
@@ -69,34 +68,23 @@ def accurate_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torch
     return loss_per_sample.mean()
 
 
-def _stablemax_scores(logits: torch.Tensor) -> torch.Tensor:
-    """Positive scores from https://arxiv.org/pdf/2501.04697, Eqs. 5–6."""
-    # Keep both branches finite even at x=1 where the unused denominator vanishes.
-    return torch.where(logits >= 0.0, logits + 1.0, 1.0 / (1.0 - logits.clamp(max=0.0)))
+def _stablemax_log_scores(logits: torch.Tensor) -> torch.Tensor:
+    """Log scores from Prieto et al., https://arxiv.org/pdf/2501.04697 Eq. 7."""
+    # The derivative at zero must be one. sign(x) * log1p(abs(x)) gives zero there.
+    return torch.where(logits >= 0, logits.clamp_min(0).log1p(), -(-logits).clamp_min(0).log1p())
 
 
 def prediction_probabilities(logits: torch.Tensor, loss_cfg: Optional[LossConfig] = None) -> torch.Tensor:
     """Normalize predict_logits with the same probability link used for training."""
     scores = logits.to(torch.float64)
     if loss_cfg is not None and loss_cfg.name == "stablemax":
-        scores = _stablemax_scores(scores)
-        return scores / scores.sum(dim=-1, keepdim=True)
+        scores = _stablemax_log_scores(scores)
     return scores.softmax(dim=-1)
 
 
 def stablemax_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
-    """StableMax cross-entropy preventing exponential Softmax Collapse.
-
-    Local explanation:
-        Applies exact piecewise algebraic map `s(x) = x + 1` for `x >= 0` and
-        `s(x) = 1 / (1 - x)` for `x < 0`, then computes `-log(s(z_y) / sum_j s(z_j))`.
-    Global context:
-        Matches Prieto et al. (2025, arXiv:2501.04697 Eqs. 5-6) exactly (without
-        discontinuity-introducing eps in the denominator since 1 - x > 1 for x < 0).
-    """
-    s_x = _stablemax_scores(logits)
-    log_probs = torch.log(s_x) - torch.log(s_x.sum(dim=-1, keepdim=True))
-    return -log_probs.gather(dim=-1, index=targets.unsqueeze(-1)).mean()
+    """Use Proposition 1 to avoid summing large positive StableMax scores directly."""
+    return accurate_cross_entropy(_stablemax_log_scores(logits), targets)
 
 
 def harmonic_logits(
@@ -105,14 +93,16 @@ def harmonic_logits(
     exponent: float = 1.0,
     eps: float = 1e-8,
 ) -> torch.Tensor:
-    """Compute Harmonic Loss Euclidean-distance log-probabilities `-n * log(||w_c - x||_2)`.
+    """Compute unnormalized log scores `-n * log(max(||w_c - x||_2, eps))`.
 
     Local explanation:
-        Matches Baek, Liu, Tyagi, & Tegmark (2025, arXiv:2502.01628 Eq. 2) so that
-        `argmax_c harmonic_logits == argmin_c ||w_c - x||_2` even when unnormalized
-        readout rows have unequal L2 norms (Adversarial Review #5 C3).
+        Baek et al., https://arxiv.org/pdf/2502.01628 Eq. 2. Positive powers
+        rank closer rows higher, up to rounding and ties at the distance floor.
     """
-    dists = torch.cdist(final_hidden, readout_weight, p=2.0).clamp(min=eps)
+    # The default norm expansion can cancel for nearby vectors. Accumulate differences
+    # directly at every batch size. https://docs.pytorch.org/docs/2.11/generated/torch.cdist.html
+    dists = torch.cdist(final_hidden, readout_weight, p=2.0,
+                        compute_mode="donot_use_mm_for_euclid_dist").clamp_min(eps)
     return -exponent * torch.log(dists)
 
 
@@ -156,7 +146,7 @@ def harmonic_loss(
     exponent: float = 1.0,
     eps: float = 1e-8,
 ) -> torch.Tensor:
-    """Scale-invariant Harmonic Loss with Euclidean distance logits and HarMax.
+    """Harmonic loss with scale invariance away from the distance floor in real arithmetic.
 
     Local explanation:
         Computes pairwise Euclidean distances `d_i = ||w_i - x||_2` between penultimate
@@ -180,7 +170,7 @@ def r2g_repulsion_loss(
         Applies a random non-zero cyclic shift (guaranteed derangement: zero fixed points
         `i == perm[i]`) across the batch on attention Value vectors `V` at input/query
         positions ONLY (strictly excluding target token c), normalizes by batch size B
-        so `alpha` is invariant across batch sizes, and returns `1 / (mean_dist + eps)`.
+        to remove explicit batch-size scaling, and returns `1 / (mean_dist + eps)`.
     Global context:
         Adapts Tao et al. (2026, arXiv:2612.26251 Eq. 3 & Alg. 1) per Adversarial Review #1
         R3 (fixing fixed-point collisions, batch-size scaling, and target-token leakage).

@@ -1,10 +1,11 @@
-"""Modular staged experiment runner following `reports/preregistration.md` & `reports/runs.md`.
+"""Historical screening configurations listed in `reports/runs.md`.
 
 Global context:
-    Orchestrates reproducible staged runs from Stage 1 (single-seed Candidate A pilot)
+    Describes staged runs from Stage 1 (single-seed Candidate A pilot)
     through Stage 4 (screening and controls) with existing results skipped by default, optional
-    live dashboard streaming (`--dashboard-url http://127.0.0.1:8765`), and strict
-    separation of screening seeds `{101..105}` from confirmation seeds `{0..19}`.
+    live dashboard streaming (`--dashboard-url http://127.0.0.1:8777`), and
+    screening seeds separate from confirmation. Monitoring and stopping differ
+    from the archived runs. Use fresh IDs and paths for a new comparison.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from fastgrok.config import (
     TaskConfig,
     TrainConfig,
 )
+from fastgrok.labels import caption
 from fastgrok.metrics import invalid_evaluation_index
 from fastgrok.pipeline import run_experiment
 
@@ -38,7 +40,7 @@ def nanda_p113_task(seed: int, train_fraction: float = 0.30, name: str = "mod_ad
 
 
 def nanda_1l_model(**overrides: Any) -> ModelConfig:
-    """Canonical bias-free Nanda 1-layer Transformer (226,048 params, Janati 2608.07436)."""
+    """Bias-free, one-layer variant of the Nanda architecture used in screening."""
     kwargs: dict[str, Any] = dict(
         name="nanda_1l",
         d_model=128,
@@ -83,7 +85,7 @@ def power_2l_model(**overrides: Any) -> ModelConfig:
 
 
 def s5_power_task(seed: int, train_fraction: float = 0.50, batch_size: int = 960) -> TaskConfig:
-    """Canonical non-abelian S_5 permutation composition negative control (14,400 pairs)."""
+    """Non-abelian S_5 composition task. The spherical model is a separate control."""
     return TaskConfig(
         name="s5_power",
         modulus=120,
@@ -160,12 +162,12 @@ def _make_nanda_screen(
     notes: str = "",
     dashboard_url: str | None = None,
 ) -> ExperimentConfig:
-    """Factory for symmetric Rev. 3/4 Nanda 1L p=113 screening/control/Track 2 runs."""
+    """Build selected one-layer screening settings. Preserve historical IDs."""
     return ExperimentConfig(
         run_id=run_id,
         stage=stage,
         track=track,  # type: ignore[arg-type]
-        method_label=method_label,
+        method_label=caption(method_label),
         notes=notes,
         task=nanda_p113_task(seed=seed, name=task_name),
         model=nanda_1l_model(**(model_overrides or {})),
@@ -188,10 +190,10 @@ def _make_nanda_screen(
 
 
 def build_stage2a_configs(dashboard_url: str | None = None) -> list[ExperimentConfig]:
-    """Stage 2a (`S2-01`..`S2-03`): Random-label control + fastest Track 1A/1B baselines (seed=101, sorted fastest-first)."""
+    """Stage 2a combines a random-label control and selected screening baselines."""
     s = 101
     cfgs: list[ExperimentConfig] = [
-        # S2-01: Mandatory Random-Label Anti-Leakage Control (~1.5 min)
+        # S2-01: A negative control for label leakage.
         _make_nanda_screen(
             "S2-01_ctrl_random_label_candA_s101",
             "stage2",
@@ -212,7 +214,7 @@ def build_stage2a_configs(dashboard_url: str | None = None) -> list[ExperimentCo
             stability_horizon=500,
             mech_eval_every=500,
             task_name="random_label_nanda",
-            notes="Anti-leakage negative control: train_acc must hit 1.0 while test_acc stays near 1/113 (~0.88%).",
+            notes="Independent uniform labels. Chance-level test accuracy alone cannot rule out every kind of leakage.",
             dashboard_url=dashboard_url,
         ),
         # --- Fast 11-13 ms/step baselines (AdamW, AdamW+RowClip, Lion, Lion+RowClip, OrthoGrad, Grokfast, GradNorm, StableMax) ---
@@ -2182,7 +2184,7 @@ def _make_power_screen(
         run_id=run_id,
         stage=stage,
         track=track,  # type: ignore[arg-type]
-        method_label=method_label,
+        method_label=caption(method_label),
         notes=notes,
         task=task,
         model=power_2l_model(**(model_overrides or {})),
@@ -2208,14 +2210,11 @@ def build_stage4a_power_p97_50_screen_configs(dashboard_url: str | None = None) 
     """Stage 4a (`S4-01A`): Symmetric seed=101 Goldilocks screening on Power 2L p=97 (50% split, BS=512).
 
     Local explanation:
-        Screens all primary Track 1A baselines and candidates (`AdamW`, `AdamW+RowClip`,
+        Screens selected Track 1A baselines and candidates (`AdamW`, `AdamW+RowClip`,
         `Lion+RowClip`, `Lion no-clip`, `Grokfast-EMA`, `OrthoGrad`, `AngularMuown PE5`,
-        `Unscaled C-Muon PE5`, `Muon PE5`, `Go-MUON PE5`, `SOAP`) on a strictly uniform
-        `search_budget=6,000 + H_min=5,000` (`total_budget=11,000`) screening budget,
-        sorted fastest-first (`~8 ms/step` elementwise -> `~44 ms/step` spectral -> Kronecker).
-        Uses symmetric Pre-LN interface `aux_lr=1e-3, aux_wd=0.5` across all spectral/K-FAC
-        optimizers alongside direct Nanda 1L transfer (`aux_lr=4e-3, wd=0.50`) and paired
-        `RowClip (c=1.75, clip_1d=False)` tests per Rev. 4 §7.
+        `C-Muon PE5`, `Muon PE5`, `Go-MUON PE5`, `SOAP`) on a common planned
+        `search_budget=6,000 + H_min=5,000` schedule. Auxiliary learning rates
+        and clipping vary. Use each saved configuration for the settings actually used.
     Global context:
         Co-primary Power 2L benchmark (Power et al. 2022; Volchkov & Rivlin `cliptogrok`).
         Strictly uses screening seed `101` only (`{0..19}` confirmation seeds remain untouched).
@@ -2901,11 +2900,10 @@ def build_stage4b1_power_50_gate_configs(dashboard_url: str | None = None) -> li
     """Stage 4b1 (`S4-01B1`): Boundary fairness checks (`AdamW`/`Muon`) + 3-seed `{102, 103}` gate on Power 2L 50% BS=512.
 
     Local explanation:
-        Closes two potential fairness critiques from Stage 4a before moving to 30% & full-batch:
+        Adds selected comparisons after Stage 4a:
         (1) Lower-WD/LR `AdamW` (`wd in {0.1, 0.3, 0.5}`, `lr=3e-4`) & `SOAP (wd=0.3)` so
-            elementwise/Kronecker baselines have collapse-free Goldilocks points on `BS=512`;
-        (2) Interior/lower `Muon PE5` (`lr=0.03 wd=0.25`, `lr=0.02 wd=0.10`) so plain Muon is
-            not boundary-censored;
+            lower-rate or lower-decay settings are represented at `BS=512`.
+        (2) Additional `Muon PE5` settings (`lr=0.03 wd=0.25`, `lr=0.02 wd=0.10`).
         (3) Completes paired `{102, 103}` 3-seed selection gate for `Cand A (Go-MUON+Clip)`,
             paired no-clip `Go-MUON`, `Cand B (AngularMuown wd=0.10 & wd=0.25)`, `C-Muon`,
             `Muon`, and `Lion+RowClip (wd=0.1)`, saving checkpoints on `s102` winners for HF.
@@ -3325,7 +3323,7 @@ def build_stage4d_power_track2_sphere_configs(dashboard_url: str | None = None) 
         `Cand B [Ours]`, `Muon PE5 [Prior]`, `Lion+RowClip (wd=0.1) [Prior]`, and `AdamW [Prior]`
         across screening seeds `{101, 102, 103}` (`6k+5k`).
     Global context:
-        Isolates `cliptogrok`'s sphere-init boost from its optimizer/clipping effect (Review #1 C5).
+        Isolating initialization requires matching all other settings to a control.
     """
     sb, sh = 6_000, 5_000
     t2_sphere = dict(init_sphere_norm=1.75, init_sphere_pattern="all")
@@ -3469,14 +3467,14 @@ def build_stage4c_controls_noncomm_configs(dashboard_url: str | None = None) -> 
     """Stage 4c (`S4-02`): Non-commutative controls ($S_5$ permutation composition & modular division mod 97).
 
     Local explanation:
-        Tests Hypothesis H_5 across screening seeds `{101, 102, 103}` on two non-commutative tasks:
+        Explores tasks related to H5 on screening seeds `{101, 102, 103}`:
           1. Non-abelian S_5 permutation composition (Power 2L, 50% split, BS=960, 15k+5k):
              Cand A, Cand B, C-Muon, Muon, Lion+RowClip (c=1.0), AdamW, PLUS Track 2 rigid
              Spherical negative control (`spherical_residuals=True, normalized_readout=True`).
           2. Modular division `(a * b^{-1}) mod 97` (Power 2L, 50% split, BS=512, 10k+5k):
              Cand A, Cand B, C-Muon, Muon, Lion+RowClip (c=1.75), AdamW.
     Global context:
-        Directly falsifies commutativity shortcuts (`Yildirim 2603.05228`, `cliptogrok` Table 6).
+        Separate training on each task cannot establish how the addition models work.
     """
     cfgs: list[ExperimentConfig] = []
     # --- Part A: Modular Division (a * b^-1) mod 97 (BS=512, 10k+5k) — fastest first ---
@@ -3787,9 +3785,9 @@ def build_stage4b2_power_30_and_fullbatch_configs(dashboard_url: str | None = No
     """Stage 4b2 (`S4-01B2`): Co-primary Power 2L p=97 harder `30% BS=512` & strictly separate `50% Full-Batch` (`{101..103}`).
 
     Local explanation:
-        Evaluates our locked candidates (`Cand A`, `Cand B`, `C-Muon`) vs. primary baselines
+        Schedules candidates A and B alongside C-Muon and other baselines
         (`Muon PE5`, `Lion+RowClip`, `AdamW`) across two additional Power 2L regimes strictly
-        separated from `50% BS=512` so step-vs-epoch confounding is impossible:
+        separated from `50% BS=512`. An update covers different numbers of examples:
           - Regime B: `30%` split, `BS=512` (`drop_last=False`, `10k+5k`),
           - Regime C: `50%` split, full-batch (`batch_size=None`, `6k+5k`).
     Global context:
@@ -4103,11 +4101,25 @@ STAGE_REGISTRY: dict[str, Callable[[str | None], list[ExperimentConfig]]] = {
 }
 
 
+def _check_cached_configuration(cfg: ExperimentConfig, summary: dict[str, Any]) -> None:
+    """A reused ID alone does not establish that the saved treatment matches."""
+    saved = ExperimentConfig.from_dict(summary["config"])
+    for key in ("run_id", "stage", "track", "task", "model", "optimizer", "loss"):
+        if getattr(cfg, key) != getattr(saved, key):
+            raise ValueError(f"{cfg.run_id}: cached configuration differs in {key}. Use a fresh ID.")
+    # Metadata text, telemetry and paths may change between viewing sessions.
+    for key in ("seed", "search_budget", "stability_horizon", "eval_every_early", "eval_early_until",
+                "eval_every_late", "train_drop_trigger_acc", "mech_eval_every", "execution_mode", "device"):
+        if getattr(cfg.train, key) != getattr(saved.train, key):
+            raise ValueError(f"{cfg.run_id}: cached configuration differs in train.{key}. Use a fresh ID.")
+
+
 def run_stage(
     stage_name: str,
     dashboard_url: str | None = None,
     only: str | None = None,
     skip_existing: bool = True,
+    output_root: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Execute all (or selected) ExperimentConfigs for `stage_name` and print summary table."""
     if stage_name not in STAGE_REGISTRY:
@@ -4118,9 +4130,15 @@ def run_stage(
 
     results: list[dict[str, Any]] = []
     for idx, cfg in enumerate(configs, 1):
+        if output_root is not None:
+            cfg.train.results_dir = str(output_root / "results")
+            cfg.train.checkpoint_dir = str(output_root / "checkpoints")
+            cfg.train.log_dir = str(output_root / "logs")
         out_path = Path(cfg.train.results_dir) / cfg.stage / f"{cfg.run_id}.json"
         if skip_existing and out_path.exists():
             summary = json.loads(out_path.read_text(encoding="utf-8"))
+            if "config" in summary:
+                _check_cached_configuration(cfg, summary)
             # Keep original archival bytes untouched. Legacy argmax can yield
             # a finite-looking accuracy even when all class logits were NaN.
             history = summary["eval_history"]
@@ -4135,6 +4153,8 @@ def run_stage(
                     "failure_path": str(out_path), "eval_history": history[:invalid],
                 })
                 continue
+            if "config" not in summary:
+                raise ValueError(f"{cfg.run_id}: missing cached configuration. Use a fresh ID.")
             stab = summary["stability"]
             print(
                 f"[{idx}/{len(configs)}] SKIP-EXISTING {cfg.run_id} | "
@@ -4154,10 +4174,10 @@ def run_stage(
         stab = summary["stability"]
         w_str = f"{stab['w_sustained_99']:.2f}s" if stab["w_sustained_99"] is not None else "DNF"
         print(
-            f"[{idx}/{len(configs)}] DONE {cfg.run_id} | "
+            f"[{idx}/{len(configs)}] DONE {summary['run_id']} | "
             f"T_tr99={stab['t_train_99']} T_f99={stab['t_first_99']} "
             f"T_s99={stab['t_sustained_99']} W_s99={w_str} "
-            f"collapses={stab['collapse_count_after_99']} ms/step={summary['ms_per_step']:.3f} "
+            f"low_evaluations={stab['collapse_count_after_99']} ms/step={summary['ms_per_step']:.3f} "
             f"steps={summary['steps_executed']}",
             flush=True,
         )
@@ -4170,9 +4190,11 @@ def main() -> None:
     parser.add_argument("--stage", type=str, required=True, choices=sorted(STAGE_REGISTRY))
     parser.add_argument("--dashboard-url", type=str, default=None)
     parser.add_argument("--only", type=str, default=None, help="Optional substring filter on run_id.")
-    parser.add_argument("--no-skip", action="store_true", help="Re-run even if result JSON already exists.")
+    parser.add_argument("--output-root", type=Path, help="Separate versioned root for new results, checkpoints and logs.")
+    parser.add_argument("--no-skip", action="store_true", help="Run even when a result exists outside the protected archive.")
     args = parser.parse_args()
-    results = run_stage(args.stage, dashboard_url=args.dashboard_url, only=args.only, skip_existing=not args.no_skip)
+    results = run_stage(args.stage, dashboard_url=args.dashboard_url, only=args.only,
+                        skip_existing=not args.no_skip, output_root=args.output_root)
     if any(record.get("status") == "numerical_failure" for record in results):
         raise SystemExit(1)
 
