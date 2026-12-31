@@ -1220,6 +1220,8 @@ def build_readme_verdict_scorecard(records: list[dict[str, Any]]) -> str:
         speedups.append(mu_p_t / ca_p_t)
     if cb_s5_t and mu_s5_t:
         speedups.append(mu_s5_t / cb_s5_t)
+    if ca_s5_t and mu_s5_t:
+        speedups.append(mu_s5_t / ca_s5_t)
     if cb_n_w and mu_n_w:
         w_speedups.append(mu_n_w / cb_n_w)
     if cb_p_w and mu_p_w:
@@ -1266,10 +1268,15 @@ def build_readme_verdict_scorecard(records: list[dict[str, Any]]) -> str:
             f"| **Mod-Div `p=97`** ($H_5$ Non-Commutative, `n={cb_md_n}`) | **Cand A `[Ours]`**: **`{ca_md_t:,}`** (`{ca_md_w:.2f} s`, `{ca_md_c}/{ca_md_n}` col) · **Cand B `[Ours]`**: **`{cb_md_t:,}`** (`{cb_md_w:.2f} s`, `{cb_md_c}/{cb_md_n}` col) | **`Muon PE5` `[Prior: Jordan 2024 / Janati 2026]`**: `{mu_md_t:,}` steps / `{mu_md_w:.2f} s` (`{mu_md_c}/{mu_md_n}` col) *(`AdamW` `[Prior]`: `3/3` collapsed)* | **`{mu_md_t/ca_md_t:.2f}×` (Cand A)** / **`{mu_md_t/cb_md_t:.2f}×` (Cand B)** | **`{mu_md_w/ca_md_w:.2f}×` (A)** / **`{mu_md_w/cb_md_w:.2f}×` (B)** | **YES — Generalizes to non-commutative division** |"
         )
     if cb_s5_t and mu_s5_t and cb_s5_w and mu_s5_w:
-        ca_s5_part = f" · **Cand A `[Ours]`**: `{_fmt_int(ca_s5_t)}` (`{ca_s5_c}/{ca_s5_n}` col)" if ca_s5_n > 0 else ""
-        lines.append(
-            f"| **Non-Abelian $S_5$** ($H_5$ Permutation Group, `n={cb_s5_n}` vs `n={mu_s5_n}`) | **Cand B `[Ours]`** (`AngularMuown+PE5`): **`{cb_s5_t:,}` steps** / **`{cb_s5_w:.2f} s`** (`{cb_s5_c}/{cb_s5_n}` col){ca_s5_part} | **`Muon PE5` `[Prior: Jordan 2024 / Janati 2026]`**: `{mu_s5_t:,}` steps / `{mu_s5_w:.2f} s` (`{mu_s5_c}/{mu_s5_n}` col) *(Rigid Spherical `[Prior: Yildirim 2026]`: `{_fmt_int(sph_s5_t)}`, `n={sph_s5_n}`)* | **`{mu_s5_t/cb_s5_t:.2f}×` faster** (`{1348/cb_s5_t:.1f}×` vs `Clip to Grok` `[Prior]` 1,348) | **`{mu_s5_w/cb_s5_w:.2f}×` faster** | **YES — Generalizes to non-abelian $S_5$** |"
-        )
+        if ca_s5_t and ca_s5_w:
+            lines.append(
+                f"| **Non-Abelian $S_5$** ($H_5$ Permutation Group, `n={cb_s5_n}`) | **Cand A `[Ours]`**: **`{ca_s5_t:,}`** (`{ca_s5_w:.2f} s`, `{ca_s5_c}/{ca_s5_n}` col) · **Cand B `[Ours]`**: **`{cb_s5_t:,}`** (`{cb_s5_w:.2f} s`, `{cb_s5_c}/{cb_s5_n}` col) | **`Muon PE5` `[Prior: Jordan 2024 / Janati 2026]`**: `{mu_s5_t:,}` steps / `{mu_s5_w:.2f} s` (`{mu_s5_c}/{mu_s5_n}` col) *(Rigid Spherical `[Prior: Yildirim 2026]`: `{_fmt_int(sph_s5_t)}`, `n={sph_s5_n}`)* | **`{mu_s5_t/ca_s5_t:.2f}×` (Cand A)** / **`{mu_s5_t/cb_s5_t:.2f}×` (Cand B)** | **`{mu_s5_w/ca_s5_w:.2f}×` (A)** / **`{mu_s5_w/cb_s5_w:.2f}×` (B)** | **YES — Generalizes to non-abelian $S_5$** |"
+            )
+        else:
+            ca_s5_part = f" · **Cand A `[Ours]`**: `{_fmt_int(ca_s5_t)}` (`{ca_s5_c}/{ca_s5_n}` col)" if ca_s5_n > 0 else ""
+            lines.append(
+                f"| **Non-Abelian $S_5$** ($H_5$ Permutation Group, `n={cb_s5_n}` vs `n={mu_s5_n}`) | **Cand B `[Ours]`** (`AngularMuown+PE5`): **`{cb_s5_t:,}` steps** / **`{cb_s5_w:.2f} s`** (`{cb_s5_c}/{cb_s5_n}` col){ca_s5_part} | **`Muon PE5` `[Prior: Jordan 2024 / Janati 2026]`**: `{mu_s5_t:,}` steps / `{mu_s5_w:.2f} s` (`{mu_s5_c}/{mu_s5_n}` col) *(Rigid Spherical `[Prior: Yildirim 2026]`: `{_fmt_int(sph_s5_t)}`, `n={sph_s5_n}`)* | **`{mu_s5_t/cb_s5_t:.2f}×` faster** (`{1348/cb_s5_t:.1f}×` vs `Clip to Grok` `[Prior]` 1,348) | **`{mu_s5_w/cb_s5_w:.2f}×` faster** | **YES — Generalizes to non-abelian $S_5$** |"
+            )
     lines.extend(
         [
             "",
