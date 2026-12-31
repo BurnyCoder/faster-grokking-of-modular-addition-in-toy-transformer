@@ -1,8 +1,6 @@
-"""Vendored verbatim single-file upstream algorithms with exact source attribution.
+"""Local adaptations of gradient filters, EGD and weight norm constraints.
 
-Global context:
-    Per reuse-first scientific engineering standards, lightweight single-file helpers
-    from published fast-grokking repositories are preserved verbatim here (with
-    explicit URLs and arXiv citations) while full libraries (`torch.optim.Muon`,
-    `NVIDIA-NeMo/Emerging-Optimizers`, `lion-pytorch`) are imported directly from `.venv`.
+Each module links the upstream method. For the scope of the adaptations
+see reports/reviews/technical-audit.md and the optimizer parameter groups
+in src/fastgrok/optimizers.py.
 """

@@ -90,8 +90,8 @@ def build_dataset(cfg: TaskConfig, device: torch.device) -> DatasetBundle:
         isolated CPU `torch.Generator(seed=cfg.split_seed)` so splits depend ONLY on
         `split_seed`, verifies zero train/test overlap, and transfers to `device`.
     Global context:
-        Separating `split_seed` from optimizer randomness guarantees paired confirmation
-        seeds `{0..19}` evaluate every optimizer on the exact same train/test partition.
+        For a fixed task, train fraction and software version, the separate generator
+        lets optimizers share a partition independently of the optimizer random stream.
     """
     p = cfg.modulus
     if cfg.name in ("mod_add_nanda", "mod_sub_nanda", "random_label_nanda"):

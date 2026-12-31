@@ -1,11 +1,11 @@
-"""Grokfast slow-gradient low-pass filters (verbatim upstream algorithm).
+"""Grokfast slow-gradient low-pass filters (local implementation).
 
 Global context:
     Source: Jaerin Lee, Bong Gyun Kang, Kihoon Kim, and Kyoung Mu Lee (2024),
     "Grokfast: Accelerated Grokking by Amplifying Slow Gradients", arXiv:2405.20233.
-    Upstream code: https://github.com/ironjr/grokfast/blob/main/grokfast.py
-    Role in harness: Provides exact reproduction of Grokfast-EMA and Grokfast-MA
-    for Stage 2/6 baselines and Stage 5 causal ablations.
+    Upstream code: https://github.com/ironjr/grokfast/blob/93b2248e351d4bb9e4dda8ac32a6999b8970404b/grokfast.py
+    The filters use cloned state and in-place updates. The archived runs use EMA.
+    The training task and transformer can differ from the reference experiments.
 """
 
 from collections import deque
@@ -70,9 +70,8 @@ def gradfilter_ema(
         Updates per-parameter EMA `mu_t = alpha * mu_{t-1} + (1 - alpha) * g_t`
         and replaces `g_t <- g_t + lamb * mu_t` before `optimizer.step()`.
     Global context:
-        Matches `ironjr/grokfast/grokfast.py::gradfilter_ema` (Algorithm 2 & Appendix C,
-        arXiv:2405.20233), which initializes `grads[n]` from step-1 gradients rather than
-        weights (resolving the pseudocode typo noted in our literature review).
+        Initialize from the first observed gradient as in upstream gradfilter_ema.
+        Using separate buffers avoids overwriting the filter when adding to p.grad.
     """
     # Initialize EMA state from first-step detached clones to match upstream Appendix C code.
     if grads is None:

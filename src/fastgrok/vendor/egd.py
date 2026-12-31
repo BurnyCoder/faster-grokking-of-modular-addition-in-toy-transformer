@@ -3,9 +3,10 @@
 Global context:
     Source: Ali Saheb Pasand and Elvis Dohmatob (2025/ICLR 2026), "Egalitarian Gradient
     Descent: A Simple Approach to Accelerated Grokking", arXiv:2510.04930.
-    Upstream code: https://github.com/asahebpa/Egalitarian-Gradient-Descent/blob/main/grokfast-comparison/main_modmult.py
-    Role in harness: Provides exact reproduction of EGD-RSVD (r=36) and EGD-SVD
-    baselines for Stage 2 head-to-head comparisons.
+    Upstream code: https://github.com/asahebpa/Egalitarian-Gradient-Descent/blob/046e066064d538e8e00adf23268df71fb67ffcd3/grokfast-comparison/main_modmult.py
+    Local variant. The harness transforms hidden matrices and uses a relative
+    singular value cutoff after normalization. The linked upstream script acts on
+    feed-forward matrices with an absolute floor.
 """
 
 from typing import Iterable, Optional
@@ -25,7 +26,9 @@ def randomized_svd_torch(
         runs `n_iter` subspace power iterations via reduced QR, projects `B = G @ Q`,
         and computes compact SVD of `B`.
     Global context:
-        Matches Algorithm 3 and `randomized_svd_torch` in `asahebpa/Egalitarian-Gradient-Descent`.
+        Uses the upstream power iteration. PyTorch returns Vh, so the lifted
+        right factor is Vh_hat @ Q.T. The update below only uses U and S.
+        https://docs.pytorch.org/docs/stable/generated/torch.linalg.svd.html
     """
     m, n = G.shape
     eff_rank = min(rank, m, n)
@@ -54,9 +57,9 @@ def apply_egd_preconditioner(
         Computes truncated RSVD (when `rank_svd` is set) or exact compact SVD of each
         2D gradient matrix and normalizes non-negligible singular values to 1.
     Global context:
-        Implements Eq. (11)-(12) and Algorithm 2 of Saheb Pasand & Dohmatob (2026,
-        arXiv:2510.04930). Defaults to `rank_svd=36` (Table 7 Transformer setting,
-        which the authors showed is faster and far more stable than exact SVD).
+        With randomized SVD, U and S come from the sketch. The left inverse
+        square root is then applied to the full input gradient. Components
+        below the relative threshold are discarded.
     """
     for p in params:
         if p.grad is None or p.grad.ndim != 2:

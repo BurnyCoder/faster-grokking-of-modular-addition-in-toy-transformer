@@ -1,9 +1,9 @@
-"""OrthoGrad (PerpGrad) radial gradient projection (verbatim upstream algorithm).
+"""OrthoGrad (PerpGrad) radial gradient projection.
 
 Global context:
     Source: Lucas Prieto, Melih Barsbey, Pedro A. M. Mediano, and Tolga Birdal (2025),
     "Grokking at the Edge of Numerical Stability", ICLR 2025, arXiv:2501.04697.
-    Upstream code: https://github.com/LucasPrietoAl/grokking-at-the-edge-of-numerical-stability/blob/main/orthograd.py
+    Upstream code: https://github.com/LucasPrietoAl/grokking-at-the-edge-of-numerical-stability/blob/720d2444df12b851d6cb417ab08cf125c822b2ae/orthograd.py
     Role in harness: Removes the radial Naive Loss Minimization (NLM) gradient component
     parallel to each parameter tensor before the optimizer update.
 """
@@ -25,8 +25,8 @@ def orthogonalize_gradients_to_weights(
         Computes `g_orth = g - ((w . g) / (w . w + eps)) * w` per flattened parameter
         tensor and optionally rescales `g_orth` to preserve `||g||_2`.
     Global context:
-        Implements Eq. (11)-(12) of Prieto et al. (2025, arXiv:2501.04697) and exact
-        upstream `_orthogonalize_gradients` from `LucasPrietoAl/orthograd.py`, usable
+        With rescaling and the default epsilon, follows the per-tensor
+        projection in upstream `_orthogonalize_gradients` from `LucasPrietoAl/orthograd.py`, usable
         either standalone or inside any hybrid optimizer group (e.g., interface readout).
     """
     for p in params:
@@ -41,7 +41,7 @@ def orthogonalize_gradients_to_weights(
         # Subtract radial NLM component parallel to current weights.
         g_orth = g - proj * w
         if rescale:
-            # Preserve original L2 gradient norm exactly as in upstream `orthograd.py`.
+            # Match the upstream norm ratio. A zero projected vector remains zero.
             g_norm = g.norm(2)
             g_orth_norm = g_orth.norm(2) + eps
             g_orth = g_orth * (g_norm / g_orth_norm)
@@ -55,7 +55,7 @@ class OrthoGrad(torch.optim.Optimizer):
         Delegates parameter groups to `base_optimizer_cls` after removing radial NLM
         gradient components via `orthogonalize_gradients_to_weights`.
     Global context:
-        Directly matches `LucasPrietoAl/orthograd.py::OrthoGrad` while forwarding
+        Adapts `LucasPrietoAl/orthograd.py::OrthoGrad` while forwarding
         extra kwargs (`lr`, `weight_decay`, `betas`, `momentum`, etc.) cleanly.
     """
 
