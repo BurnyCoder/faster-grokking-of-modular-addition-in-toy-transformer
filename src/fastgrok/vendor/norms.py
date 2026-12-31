@@ -4,9 +4,9 @@ Global context:
     Source: Vladimir Volchkov and Aviad Rivlin (2026), "Clip to Grok: Weight Norm
     Clipping for Accelerated Generalization", https://github.com/NiftyliuS/cliptogrok.
     Role in harness:
-      - Track 1A uses ONLY `clip_weight_norms` post-step (`init_norm=None`) so all
-        methods share identical initial weights W_0 (avoiding init-scale confounding).
-      - Track 2 additionally evaluates `project_to_sphere` applied equally across methods.
+      Track 1A clipping acts after the optimizer step without sphere initialization.
+      Track 2A can additionally project selected parameters at initialization.
+      Track 2B instead uses separate scale and readout options.
 """
 
 from typing import Sequence
@@ -38,14 +38,15 @@ def project_to_sphere(
 
     Local explanation:
         Normalizes every row (last dimension) of each matched parameter tensor onto
-        the Euclidean sphere of exact radius `max_norm`.
+        the sphere of radius `max_norm` for norms at or above `eps`.
+        Zero rows stay zero and smaller norms use the clamped denominator.
     Global context:
         Matches Algorithm 1 (`project_to_sphere`) of Volchkov & Rivlin (`NiftyliuS/cliptogrok`).
         Pass `norm_patterns=("*",)` for shallow `all` init or boundary names for `edge_ln`.
     """
     for name, param in model.named_parameters():
         if "*" in norm_patterns or any(pat in name for pat in norm_patterns):
-            # Compute per-row L2 norm along last dimension and scale to exact radius max_norm.
+            # Compute per-row L2 norm along last dimension and scale using the upstream norm floor.
             norm = param.norm(dim=-1, keepdim=True).clamp(min=eps)
             param.mul_(max_norm / norm)
 
@@ -65,10 +66,8 @@ def clip_weight_norms(
         with `w_row * min(1, max_norm / ||w_row||_2)` in-place; rows already inside
         the ball remain unchanged.
         When `clip_1d=False` (Track 1A default), 1D parameters (LayerNorm gains & biases)
-        are left unclipped so PowerTransformer LayerNorm gains (L2 norm sqrt(128)=11.31)
-        are not collapsed 5.66x on step 1 (Review #2 C8). Set `clip_1d=True` strictly
-        for Track 2 clipping of 1D parameters. Even then this project's default
-        skip list excludes positions, unlike upstream.
+        are left unclipped. With clip_1d=True the default skip list still excludes
+        position embeddings, unlike the upstream mask.
     Global context:
         See https://github.com/NiftyliuS/cliptogrok/blob/main/norms.py#L35-L46.
     """
