@@ -123,6 +123,27 @@ def test_grokfast_block_matches_reference_and_preserves_old_default():
     torch.testing.assert_close(old(x)[0], x)
 
 
+def test_embedding_scale_excludes_unembedding_but_reloads_legacy_manifests():
+    """Hampton et al. Table 2 modifies the input tables, not classifier initialization."""
+    from fastgrok.config import ExperimentConfig, ModelConfig
+    from fastgrok.models import build_model
+
+    def initialize(cfg):
+        torch.random.default_generator.manual_seed(101)
+        return build_model(cfg, 8, 7, 3, CPU)
+
+    control = initialize(ModelConfig())
+    cfg = ModelConfig(init_embed_scale=1 / 16)
+    scaled = initialize(cfg)
+    assert torch.equal(scaled.token_embed.weight * 16, control.token_embed.weight)
+    assert torch.equal(scaled.pos_embed.weight * 16, control.pos_embed.weight)
+    assert torch.equal(scaled.unembed.weight, control.unembed.weight)
+    old_manifest = ExperimentConfig(model=cfg).to_dict()
+    del old_manifest["model"]["scale_readout_with_embeddings"]
+    legacy = initialize(ExperimentConfig.from_dict(old_manifest).model)
+    assert torch.equal(legacy.unembed.weight * 16, control.unembed.weight)
+
+
 def test_minibatch_resume_restores_permutation_cursor_and_rng(tmp_path):
     """Split mid-epoch and across a shuffle. R2G also consumes the global RNG."""
     from fastgrok.config import ExperimentConfig, ModelConfig, OptimizerConfig, TrainConfig

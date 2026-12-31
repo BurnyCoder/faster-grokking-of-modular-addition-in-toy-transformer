@@ -348,9 +348,13 @@ def build_model(
     # Track 2 optional embedding init scaling (1/16 in Hampton et al. 2611.03156).
     if cfg.init_embed_scale != 1.0:
         with torch.no_grad():
-            for name, param in model.named_parameters():
-                if "embed" in name:
-                    param.mul_(cfg.init_embed_scale)
+            # https://arxiv.org/pdf/2611.03156 Table 2 scales both input tables.
+            for module in model.modules():
+                if isinstance(module, nn.Embedding):
+                    module.weight.mul_(cfg.init_embed_scale)
+            if cfg.scale_readout_with_embeddings:
+                readout = model.unembed if isinstance(model, NandaTransformer) else model.head
+                readout.weight.mul_(cfg.init_embed_scale)
 
     # Track 2 optional sphere projection initialization (cliptogrok Algorithm 1).
     if cfg.init_sphere_norm is not None and cfg.init_sphere_norm > 0.0:
