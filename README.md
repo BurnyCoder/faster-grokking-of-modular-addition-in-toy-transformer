@@ -21,7 +21,7 @@ Imagine teaching a small network clock arithmetic using only part of the additio
 ## How did the candidates compare?
 
 <!-- AUTO:TLDR_VERDICT:START -->
-The archive contains **269 screening runs** and 101,625 evaluations. Of these runs, **171** met the sustained criterion, **98** did not and **56** fell below 95% after reaching 99% within budget. A run can recover and later qualify. All 171 early stops have a qualifying window. None of the archived runs used confirmation seeds. The archive supports screening comparisons. It cannot establish a state-of-the-art result.
+The archive contains **269 screening runs** and 101,625 recorded evaluations. Of these runs, **171** met the sustained criterion, **98** did not and **56** fell below 95% after reaching 99% within budget. Numerical failures account for 1 of the non-finishers. A run can recover from a drop in accuracy and later qualify. All 171 early stops have a qualifying window. None of the archived runs used confirmation seeds. The archive supports screening comparisons. It cannot establish a state-of-the-art result.
 
 | Task | Configuration | Sustained steps by seed | Median steps | Median seconds | Runs with collapse |
 |---|---|---|---:|---:|---:|
@@ -101,7 +101,7 @@ For each 2D hidden matrix $W \in \mathbb{R}^{m \times n}$, **Candidate A `[Ours]
 $$C_t = P_B \widehat{M}_t P_A, \qquad D_{0,t} = P_B \,\operatorname{PolarExpress}_{5}(C_t)\, P_A, \qquad D_t = \sqrt{\max\!\left(1, \frac{m}{n}\right)} \cdot \frac{\sqrt{\min(m, n)}}{\|D_{0,t}\|_F} D_{0,t}$$
 This formula describes nonzero directions away from the implementation's norm floor. The [optimizer](src/fastgrok/optimizers.py) forms Gram products in float32, uses float64 for shrinkage and the eigensolve, applies the backward moving average with coefficient $\beta_B^K$ at refreshes, and guards the zero direction.
 
-Candidate A replaces an SVD-based polar factor with the five-step polynomial **Polar Express** `[Prior: Amsel et al., 2025]` ([arXiv:2505.16932](https://arxiv.org/abs/2505.16932)), and pairs the update with post-step per-row $\ell_2$ ball projection $\mathbf{w}_i \leftarrow \mathbf{w}_i \min(1, c/\|\mathbf{w}_i\|_2)$ (`init_norm=None` in Track 1A with matching initialization intended within a seed; `[Prior: Volchkov & Rivlin, 2026]` [GitHub](https://github.com/NiftyliuS/cliptogrok)) and cancellation-resistant cross-entropy $\mathcal{L} = \operatorname{softplus}(\operatorname{logsumexp}_{j \neq y}(z_j - z_y))$ (`[Prior: Barron et al., 2026]` [arXiv:2610.31642], generalizing `[Prior: Janati et al., 2026]` [arXiv:2608.07436]) which gives $\mathbf{1}^\top \nabla_z \mathcal{L} = 0$ in exact arithmetic, subject to rounding in floating point. **Candidate B `[Ours]`** screened curvature-free spectral matrix-sign optimizers (`Muon` `[Prior: Jordan 2024]`, `NorMuon` `[Prior: Li 2025]`, `MuonHyperball` `[Prior: Emerging-Optimizers]`, `AngularMuown` `[Prior: Hübler 2026]`, and our unscaled-WD `C-Muon` `[Ours]` adapting `[Prior: Liang 2024]`) with Polar Express + `log1p`-CE, selecting **AngularMuown + Polar Express 5 + `log1p`-CE** as Candidate B in the screening results.
+Candidate A replaces an SVD-based polar factor with the five-step polynomial **Polar Express** `[Prior: Amsel et al., 2025]` ([arXiv:2505.16932](https://arxiv.org/abs/2505.16932)), and pairs the update with post-step per-row $\ell_2$ ball projection $\mathbf{w}_i \leftarrow \mathbf{w}_i \min(1, c/\|\mathbf{w}_i\|_2)$ (`init_norm=None` in Track 1A with matching initialization intended within a seed; `[Prior: Volchkov & Rivlin, 2026]` [GitHub](https://github.com/NiftyliuS/cliptogrok)) and cancellation-resistant cross-entropy $\mathcal{L} = \operatorname{softplus}(\operatorname{logsumexp}_{j \neq y}(z_j - z_y))$ ([Barron et al.](https://arxiv.org/abs/2610.31642), [Janati et al.](https://arxiv.org/abs/2608.07436) and [local implementation](src/fastgrok/losses.py)) which gives $\mathbf{1}^\top \nabla_z \mathcal{L} = 0$ in exact arithmetic, subject to rounding in floating point. **Candidate B `[Ours]`** screened curvature-free spectral matrix-sign optimizers (`Muon` `[Prior: Jordan 2024]`, `NorMuon` `[Prior: Li 2025]`, `MuonHyperball` `[Prior: Emerging-Optimizers]`, `AngularMuown` `[Prior: Hübler 2026]`, and our unscaled-WD `C-Muon` `[Ours]` adapting `[Prior: Liang 2024]`) with Polar Express + `log1p`-CE, selecting **AngularMuown + Polar Express 5 + `log1p`-CE** as Candidate B in the screening results.
 
 ---
 
@@ -169,10 +169,10 @@ These are results for the local pre-LayerNorm architecture. The initial evaluati
 | mod_add_power · 50% · 1A | CandB: AngularMuown (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 / 102 / 103 | 270 / 250 / 290 | 6,000 + 5,000 | 270.0 | 12.80 | 0 | 0 |
 | mod_add_power · 50% · 1A | CandB: AngularMuown (PE5, lr=0.10, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 | 310 | 6,000 + 5,000 | 310.0 | 15.61 | 0 | 0 |
 | mod_add_power · 50% · 1A | CandB: AngularMuown (PE5, lr=0.10, wd=0.50, aux=4e-3, Nanda transfer) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 1 |
-| mod_add_power · 50% · 1A | CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | 101 | 1,700 | 6,000 + 5,000 | 1,700.0 | 78.04 | 0 | 0 |
-| mod_add_power · 50% · 1A | CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 / 102 / 103 | 890 / 1,030 / 1,480 | 6,000 + 5,000 | 1,133.3 | 42.20 | 0 | 0 |
-| mod_add_power · 50% · 1A | CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | 101 | 2,750 | 6,000 + 5,000 | 2,750.0 | 114.40 | 0 | 0 |
-| mod_add_power · 50% · 1A | CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 | 2,000 | 6,000 + 5,000 | 2,000.0 | 90.89 | 0 | 0 |
+| mod_add_power · 50% · 1A | CandB-RunnerUp: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | 101 | 1,700 | 6,000 + 5,000 | 1,700.0 | 78.04 | 0 | 0 |
+| mod_add_power · 50% · 1A | CandB-RunnerUp: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 / 102 / 103 | 890 / 1,030 / 1,480 | 6,000 + 5,000 | 1,133.3 | 42.20 | 0 | 0 |
+| mod_add_power · 50% · 1A | CandB-RunnerUp: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | 101 | 2,750 | 6,000 + 5,000 | 2,750.0 | 114.40 | 0 | 0 |
+| mod_add_power · 50% · 1A | CandB-RunnerUp: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 | 2,000 | 6,000 + 5,000 | 2,000.0 | 90.89 | 0 | 0 |
 | mod_add_power · 50% · 1A | AdamW (lr=1e-3, wd=0.1) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 0 |
 | mod_add_power · 50% · 1A | AdamW (lr=1e-3, wd=0.3) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 1 |
 | mod_add_power · 50% · 1A | AdamW (lr=1e-3, wd=0.5) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 1 |
@@ -196,24 +196,26 @@ The table below shows selected screening groups. The ranking is exploratory. Som
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | 1 | **Ours** (`Cand B`: AngularMuown+PE5+log1p) | Locked Cand B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip) | `460 / 450 / 400` | **450** | 436.7 | **14.29 s** | `0/3` | `2.6` / `98.9%` |
 | 2 | **Ours** (`Cand B` pool: AngularMuown+PE5) | CandB-Pool: AngularMuown (PE5, lr=0.10, wd=0.35, no-clip) | `470 / 630 / 480` | **480** | 526.7 | **14.83 s** | `0/3` | `1.9` / `99.0%` |
-| 3 | **Ours** (`Cand B` pool: Unscaled C-Muon+PE5) | CandB-Pool #2: Unscaled C-Muon (PE5, lr=0.06, wd=0.50, no-clip) | `600 / 1,050 / 580` | **600** | 743.3 | **18.07 s** | `0/3` | `6.7` / `88.3%` |
+| 3 | **Ours** (`Cand B` pool: C-Muon+PE5) | CandB-Pool #2: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.50, no-clip) | `600 / 1,050 / 580` | **600** | 743.3 | **18.07 s** | `0/3` | `6.7` / `88.3%` |
 | 4 | **Ours** (`Cand B` pool: AngularMuown+PE5) | CandB-Pool: AngularMuown (PE5, lr=0.06, wd=0.50, no-clip) | `650 / 990 / 480` | **650** | 706.7 | **19.46 s** | `0/3` | `3.0` / `99.2%` |
 | 5 | **Ours** (`Cand B` pool: AngularMuown+PE5) | CandB-Pool: AngularMuown (PE5, lr=0.06, wd=0.25, no-clip) | `1,200 / 810 / 800` | **810** | 936.7 | **24.07 s** | `0/3` | `1.9` / `99.0%` |
-| 6 | **Ours** (`Cand B` pool: Unscaled C-Muon+PE5) | CandB-Pool: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, no-clip) | `810 / 790 / 1,480` | **810** | 1,026.7 | **24.49 s** | `0/3` | `7.8` / `96.0%` |
-| 7 | **Ours** (`Cand B` pool: Unscaled C-Muon+PE5) | CandB-Pool: Unscaled C-Muon (PE5, lr=0.06, wd=0.25) + RowClip c=4 | `880 / 920 / 990` | **920** | 930.0 | **26.38 s** | `0/3` | `6.2` / `96.0%` |
-| 8 | **Ours** (`Cand B` pool: Unscaled C-Muon+PE5) | CandB-Pool: Unscaled C-Muon (PE5, lr=0.06, wd=0.50) + RowClip c=4 | `1,030 / 650 / 1,180` | **1,030** | 953.3 | **30.58 s** | `0/3` | `7.2` / `83.8%` |
+| 6 | **Ours** (`Cand B` pool: C-Muon+PE5) | CandB-Pool: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.25, no-clip) | `810 / 790 / 1,480` | **810** | 1,026.7 | **24.49 s** | `0/3` | `7.8` / `96.0%` |
+| 7 | **Ours** (`Cand B` pool: C-Muon+PE5) | CandB-Pool: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.25) + RowClip c=4 | `880 / 920 / 990` | **920** | 930.0 | **26.38 s** | `0/3` | `6.2` / `96.0%` |
+| 8 | **Ours** (`Cand B` pool: C-Muon+PE5) | CandB-Pool: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.50) + RowClip c=4 | `1,030 / 650 / 1,180` | **1,030** | 953.3 | **30.58 s** | `0/3` | `7.2` / `83.8%` |
 | 9 | Prior (`Jordan 2024 / Janati 2026`) | Selected baseline: Muon (PE5, lr=0.10, wd=0.50, no-clip) | `1,190 / 1,680 / 910` | **1,190** | 1,260.0 | **31.99 s** | `0/3` | `55.9` / `40.2%` |
 | 10 | Prior (`Vyas 2024`) | Baseline: SOAP (lr=3e-3, wd=3.0, aux_wd=3.0) | `1,200 / 1,070 / 1,230` | **1,200** | 1,166.7 | **65.88 s** | `0/3` | `5.0` / `84.9%` |
 | 11 | Prior (`Jordan 2024 / Janati 2026`) | Baseline: Muon (PE5, lr=0.06, wd=0.50, no-clip) | `1,440 / 1,890 / 1,200` | **1,440** | 1,510.0 | **38.17 s** | `0/3` | `55.8` / `39.6%` |
 | 12 | **Ours** (`Cand A`: Go-MUON+PE5+Clip+log1p) | Locked Cand A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4 | `1,200 / 1,440 / 2,200` | **1,440** | 1,613.3 | **75.90 s** | `0/3` | `55.1` / `52.0%` |
 | 13 | Prior (`Jordan 2024 / Janati 2026`) | Baseline: Muon (PE5, lr=0.06, wd=0.25, no-clip) | `1,440 / 2,100 / 1,370` | **1,440** | 1,636.7 | **35.55 s** | `0/3` | `55.9` / `58.2%` |
 | 14 | **Ours** (`Cand A` no-clip alt: Go-MUON+PE5) | CandA Alt: Go-MUON (PE5, K=4, lr=0.04, wd=0.20, no-clip) | `1,030 / 1,520 / 1,590` | **1,520** | 1,380.0 | **76.84 s** | `0/3` | `54.8` / `55.0%` |
-| 15 | Control (Prior: Muon parity) | Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + exact fp64-CE | `2,050 / 2,600 / 2,200` | **2,200** | 2,283.3 | **58.69 s** | `0/3` | `47.0` / `60.7%` |
-| 16 | Control (Prior: Muon parity) | Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + log1p-CE | `2,200 / 3,050 / 2,150` | **2,200** | 2,466.7 | **62.22 s** | `0/3` | `48.3` / `61.3%` |
+| 15 | Control (Prior: Muon parity) | Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + CE on float64-cast logits | `2,050 / 2,600 / 2,200` | **2,200** | 2,283.3 | **58.69 s** | `0/3` | `47.0` / `—` |
+| 16 | Control (Prior: Muon parity) | Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + log1p-CE | `2,200 / 3,050 / 2,150` | **2,200** | 2,466.7 | **62.22 s** | `0/3` | `48.3` / `—` |
 | 17 | Prior (`AdamW + Volchkov & Rivlin 2026`) | Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0) | `3,900 / 2,800 / 2,350` | **2,800** | 3,016.7 | **36.03 s** | `0/3` | `2.1` / `99.9%` |
-| 18 | Prior (`Loshchilov 2019 / Nanda 2023`) | Baseline: AdamW (lr=3e-3, wd=2.0) | `9,650 / 2,850 / DNF` | **9,650** | DNF | **126.91 s** | `2/3` | `2.2` / `99.7%` |
-| 19 | Prior (`AdamW + Volchkov & Rivlin 2026`) | Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=3.0) | `2,450 / DNF / DNF` | **DNF** | DNF | **DNF** | `2/3` | `1.4` / `99.5%` |
-| 20 | Prior (`Loshchilov 2019 / Nanda 2023`) | Baseline: AdamW (lr=3e-3, wd=3.0) | `3,100 / DNF / DNF` | **DNF** | DNF | **DNF** | `2/3` | `1.6` / `99.8%` |
+| 18 | Prior (`Loshchilov 2019 / Nanda 2023`) | Baseline: AdamW (lr=3e-3, wd=2.0) | `9,650 / 2,850 / DNF` | **9,650** | unresolved | **unresolved** | `2/3` | `2.2` / `99.7%` |
+| 19 | Prior (`AdamW + Volchkov & Rivlin 2026`) | Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=3.0) | `2,450 / DNF / DNF` | **DNF** | unresolved | **unresolved** | `2/3` | `1.4` / `—` |
+| 20 | Prior (`Loshchilov 2019 / Nanda 2023`) | Baseline: AdamW (lr=3e-3, wd=3.0) | `3,100 / DNF / DNF` | **DNF** | unresolved | **unresolved** | `2/3` | `1.6` / `—` |
+
+T_s99 is the start step of a sustained 99% interval. W_s99 is the recorded time to that step in seconds. DNF means no qualifying interval within budget. Step ranks use budget + 1 for DNF. The mean step and median time require all three observations. N_eff uses uncentered Fourier power. A dash for cfam means at least one seed lacks a class-centered addition-family power share.
 <!-- AUTO:STAGE3_3SEED_TABLE:END -->
 
 *Full auto-generated table of all official Stage 1–4 runs is archived in [`reports/generated/all_runs_table.md`](reports/generated/all_runs_table.md) and [`reports/experiments/experiments.md`](reports/experiments/experiments.md).*
@@ -260,6 +262,14 @@ $env:FASTGROK_DEVICE = "cpu"
 The build reads stage files, checks each evaluation curve, groups settings, writes the tables and charts, and rebuilds the website and manuscript. It uses NumPy, SciPy, Matplotlib, Pillow, ReportLab and Playwright. The training code uses PyTorch, [Emerging Optimizers](https://github.com/NVIDIA-NeMo/Emerging-Optimizers) and [Lion](https://github.com/lucidrains/lion-pytorch). No checkpoint is needed to regenerate reported results. Use the separate [endpoint check](scripts/check_endpoints.py) for fresh CPU scoring.
 
 ## Run matrix and next steps
+
+| Phase | Main comparison | Status and details |
+|---|---|---|
+| Pilot | Curvature weighting, polynomial polar factor and clipping | [Completed, first hit only](reports/experiments/stage1/experiment.md) |
+| Baselines | Single-seed optimizer, loss and random-label controls | [Recorded](reports/experiments/stage2/experiment.md) |
+| Selection | One-layer update, decay and clipping comparisons | [Screened, selective seed repeats](reports/experiments/stage3/experiment.md) |
+| Transfer | Two-layer addition, division, permutations and initialization | [Partial, including incomplete lower-data screening](reports/experiments/stage4/experiment.md) |
+| Confirmation | Component ablations, paired comparisons, stability, timing and sensitivity | [Pending](reports/runs.md#future-experiments) |
 
 See the [run matrix](reports/runs.md), [progress](reports/progress.md), [plan](reports/plan.md), [experiment files](reports/experiments/experiments.md), [lessons](reports/experiments/learnings.md) and [original registration](reports/preregistration.md). The [archive checks](reports/generated/archive.md) give the actual sample sizes, repeated setting and resource counters. The [pre-audit README](https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer/blob/6e787db2fc44dc035f4628dce78a4bab738daaf8/README.md) preserves the historical narrative and original status estimates.
 

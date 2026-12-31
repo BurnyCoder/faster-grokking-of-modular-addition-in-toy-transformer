@@ -1,8 +1,8 @@
 # Archive checks
 
-The archive contains **269 screening runs** and 101,625 evaluations. Of these runs, **171** met the sustained criterion, **98** did not and **56** fell below 95% after reaching 99% within budget. A run can recover and later qualify. All 171 early stops have a qualifying window. None of the archived runs used confirmation seeds. The archive supports screening comparisons. It cannot establish a state-of-the-art result.
+The archive contains **269 screening runs** and 101,625 recorded evaluations. Of these runs, **171** met the sustained criterion, **98** did not and **56** fell below 95% after reaching 99% within budget. Numerical failures account for 1 of the non-finishers. A run can recover from a drop in accuracy and later qualify. All 171 early stops have a qualifying window. None of the archived runs used confirmation seeds. The archive supports screening comparisons. It cannot establish a state-of-the-art result.
 
-The [reconstruction](../../docs/data/audit.json) contains 159 distinct settings under the specified grouping. 100 have a single run. Only 51 have exactly the full screening triplet. There were 0 discrepancies between the recorded stability fields and independent reconstruction or integrity checks. Across 9 Track 1A task, split and seed groups, 9 have identical initial held-out accuracy and loss within each group. This supports a common start but cannot establish equality of every weight.
+The [reconstruction](../../docs/data/audit.json) contains 159 distinct settings under the specified grouping. 100 have a single run. Only 51 have exactly the full screening triplet. There were 0 discrepancies between the recorded stability fields and independent reconstruction or integrity checks. Matched each saved configuration against its log. Checked 28,471 logged evaluations for accuracy and available training time at the printed precision, plus 1,614 logged example strings. The logs contain a subset of evaluations and examples and share the trainer that wrote the results. Agreement establishes internal consistency only. Across 9 Track 1A task, split and seed groups, 9 have identical initial held-out accuracy and loss within each group. This supports a common start but cannot establish equality of every weight.
 
 ## Replication and missing evidence
 
@@ -18,4 +18,4 @@ These runs share a seed and settings. The first is a success and the repeat is a
 
 ## Recorded resource use
 
-Summed training counters equal 21.66 hours. They exclude evaluation and are neither elapsed project time nor an invoice. Maximum reported allocated GPU memory was 346.0 MiB. Maximum sampled process memory was 2.12 GB. Median sampled CPU utilization was 29.7%. Snapshots cannot establish continuous GPU or CPU utilization. No cloud charge was incurred for this CPU audit.
+Summed training counters equal 21.66 hours. They exclude evaluation and are neither elapsed project time nor an invoice. Maximum reported allocated GPU memory was 346.0 MiB. Maximum sampled process memory was 2.12 GiB. Median sampled CPU utilization was 29.7%. Snapshots cannot establish continuous GPU or CPU utilization. No cloud charge was incurred for this CPU audit.

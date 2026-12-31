@@ -48,10 +48,10 @@ The first sweep and selected repeats used the local model without a prescribed i
 | mod_add_power · 50% · 1A | CandB: AngularMuown (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 / 102 / 103 | 270 / 250 / 290 | 6,000 + 5,000 | 270.0 | 12.80 | 0 | 0 |
 | mod_add_power · 50% · 1A | CandB: AngularMuown (PE5, lr=0.10, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 | 310 | 6,000 + 5,000 | 310.0 | 15.61 | 0 | 0 |
 | mod_add_power · 50% · 1A | CandB: AngularMuown (PE5, lr=0.10, wd=0.50, aux=4e-3, Nanda transfer) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 1 |
-| mod_add_power · 50% · 1A | CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | 101 | 1,700 | 6,000 + 5,000 | 1,700.0 | 78.04 | 0 | 0 |
-| mod_add_power · 50% · 1A | CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 / 102 / 103 | 890 / 1,030 / 1,480 | 6,000 + 5,000 | 1,133.3 | 42.20 | 0 | 0 |
-| mod_add_power · 50% · 1A | CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | 101 | 2,750 | 6,000 + 5,000 | 2,750.0 | 114.40 | 0 | 0 |
-| mod_add_power · 50% · 1A | CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 | 2,000 | 6,000 + 5,000 | 2,000.0 | 90.89 | 0 | 0 |
+| mod_add_power · 50% · 1A | CandB-RunnerUp: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | 101 | 1,700 | 6,000 + 5,000 | 1,700.0 | 78.04 | 0 | 0 |
+| mod_add_power · 50% · 1A | CandB-RunnerUp: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 / 102 / 103 | 890 / 1,030 / 1,480 | 6,000 + 5,000 | 1,133.3 | 42.20 | 0 | 0 |
+| mod_add_power · 50% · 1A | CandB-RunnerUp: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | 101 | 2,750 | 6,000 + 5,000 | 2,750.0 | 114.40 | 0 | 0 |
+| mod_add_power · 50% · 1A | CandB-RunnerUp: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 | 2,000 | 6,000 + 5,000 | 2,000.0 | 90.89 | 0 | 0 |
 | mod_add_power · 50% · 1A | AdamW (lr=1e-3, wd=0.1) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 0 |
 | mod_add_power · 50% · 1A | AdamW (lr=1e-3, wd=0.3) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 1 |
 | mod_add_power · 50% · 1A | AdamW (lr=1e-3, wd=0.5) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 1 |
@@ -74,7 +74,7 @@ This subset is incomplete. AdamW has an additional seed relative to the other en
 | mod_add_power · 30% · 1A | Power2L 30% BS=512: Muon (PE5, lr=0.03, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 | 4,950 / DNF | 10,000 + 5,000 | 7,475.0 | — | 1 | 0 |
 | mod_add_power · 30% · 1A | Power2L 30% BS=512: CandA Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip (c=1.75) + log1p-CE | 101 / 102 | 5,150 / 4,100 | 10,000 + 5,000 | 4,625.0 | 393.49 | 0 | 1 |
 | mod_add_power · 30% · 1A | Power2L 30% BS=512: CandB AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 | 1,520 / 1,130 | 10,000 + 5,000 | 1,325.0 | 56.87 | 0 | 0 |
-| mod_add_power · 30% · 1A | Power2L 30% BS=512: CandB-RunnerUp Unscaled C-Muon (PE5, lr=0.03, wd=0.25) + log1p-CE | 101 / 102 | DNF / DNF | 10,000 + 5,000 | 10,000.0 | — | 2 | 1 |
+| mod_add_power · 30% · 1A | Power2L 30% BS=512: CandB-RunnerUp C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25) + log1p-CE | 101 / 102 | DNF / DNF | 10,000 + 5,000 | 10,000.0 | — | 2 | 1 |
 
 ¹ Seconds to the qualifying start are summarized only for groups in which every run qualified. DNF means no recorded sustained crossing within budget. Restricted means count such runs at the search deadline. Repeated settings on one seed do not give independent samples.
 <!-- AUTO:STAGE4_POWER30_TABLE:END -->
@@ -91,7 +91,7 @@ With nonzero divisor $b$, the answer is $a b^{-1}\bmod 97$. Swapping arguments c
 | mod_div_power · 50% · control | Mod-Div p=97: Muon (PE5, lr=0.03, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 / 103 | 600 / 900 / 760 | 10,000 + 5,000 | 753.3 | 26.81 | 0 | 0 |
 | mod_div_power · 50% · control | Mod-Div p=97: CandA Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip (c=1.75) + log1p-CE | 101 / 102 / 103 | 170 / 1,650 / 190 | 10,000 + 5,000 | 670.0 | 16.82 | 0 | 0 |
 | mod_div_power · 50% · control | Mod-Div p=97: CandB AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 / 103 | 370 / 380 / 380 | 10,000 + 5,000 | 376.7 | 16.86 | 0 | 0 |
-| mod_div_power · 50% · control | Mod-Div p=97: CandB-RunnerUp Unscaled C-Muon (PE5, lr=0.03, wd=0.25) + log1p-CE | 101 / 102 / 103 | 500 / DNF / DNF | 10,000 + 5,000 | 6,833.3 | — | 2 | 1 |
+| mod_div_power · 50% · control | Mod-Div p=97: CandB-RunnerUp C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25) + log1p-CE | 101 / 102 / 103 | 500 / DNF / DNF | 10,000 + 5,000 | 6,833.3 | — | 2 | 1 |
 
 ¹ Seconds to the qualifying start are summarized only for groups in which every run qualified. DNF means no recorded sustained crossing within budget. Restricted means count such runs at the search deadline. Repeated settings on one seed do not give independent samples.
 <!-- AUTO:STAGE4_MODDIV_TABLE:END -->
@@ -108,7 +108,7 @@ For permutations $a,b\in S_5$ the label indexes $b\circ a$, meaning apply $a$ fi
 | s5_power · 50% · control | S5: Muon (PE5, lr=0.03, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 / 103 | 2,250 / 2,400 / 2,200 | 15,000 + 5,000 | 2,283.3 | 80.06 | 0 | 0 |
 | s5_power · 50% · control | S5: CandA Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip (c=1.75) + log1p-CE | 101 / 102 / 103 | 340 / 1,270 / 400 | 15,000 + 5,000 | 670.0 | 36.48 | 0 | 0 |
 | s5_power · 50% · control | S5: CandB AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 / 103 | 580 / 430 / 550 | 15,000 + 5,000 | 520.0 | 25.84 | 0 | 0 |
-| s5_power · 50% · control | S5: CandB-RunnerUp Unscaled C-Muon (PE5, lr=0.03, wd=0.25) + log1p-CE | 101 / 102 / 103 | 1,470 / 1,850 / 10,300 | 15,000 + 5,000 | 4,540.0 | 71.48 | 0 | 0 |
+| s5_power · 50% · control | S5: CandB-RunnerUp C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25) + log1p-CE | 101 / 102 / 103 | 1,470 / 1,850 / 10,300 | 15,000 + 5,000 | 4,540.0 | 71.48 | 0 | 0 |
 | s5_power · 50% · 2 | S5 Control (Track 2 Rigid Spherical): AdamW (lr=1e-3, wd=0) + log1p-CE | 101 / 102 / 103 | 3,350 / DNF / DNF | 15,000 + 5,000 | 11,116.7 | — | 2 | 0 |
 
 ¹ Seconds to the qualifying start are summarized only for groups in which every run qualified. DNF means no recorded sustained crossing within budget. Restricted means count such runs at the search deadline. Repeated settings on one seed do not give independent samples.
