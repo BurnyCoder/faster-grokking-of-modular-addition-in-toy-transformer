@@ -67,11 +67,11 @@ def configuration(r):
 
 
 def draw_architecture(art, rows, ref):
-    """Show the two standard forward paths defined in src/fastgrok/models.py."""
+    """Show the two archived Track 1A forward paths in src/fastgrok/models.py."""
     power = next(r for r in rows if r["task"] == "mod_add_power" and r["track"] == "1A")
     c = Canvas(2400, 1300)
     c.label(68, 80, "How the transformers predict a sum", 74, "s")
-    c.label(70, 169, "Track 1A    /    Modular addition    /    The target is never an input token.", 39, "r", SUB)
+    c.label(70, 169, "Track 1A    /    Modular addition    /    The prompt ends before the answer.", 39, "r", SUB)
     for i, (r, color, tag, prompt, activation) in enumerate((
         (ref, TEAL, "Nanda-style", "[ a, b, = ]", "ReLU"),
         (power, BLUE, "Local Power variant", "[ a, +, b, = ]", "GELU"),
@@ -182,12 +182,12 @@ def draw_social(art, groups):
     c = Canvas(2000, 1125)
     c.box(0, 0, 2000, 255, INK, 0)
     c.label(75, 58, f"HYPERCURIOUS LAB     /     MODULAR ADDITION     /     MOD {r['modulus']}     /     {r['fraction']:.0%} TRAIN", 31, "b", "#80e6d2")
-    c.label(68, 142, "Which optimizer gets there sooner?", 78, "s", WHITE)
-    c.label(75, 215, f"One-layer transformer   ·   Steps to ≥99% held-out accuracy sustained for {r['horizon']:,} steps", 36, "r", WHITE)
+    c.label(68, 142, "Which settings took fewer updates?", 78, "s", WHITE)
+    c.label(75, 215, f"One-layer transformer   ·   First step with ≥99% held-out accuracy at every check for {r['horizon']:,} more steps", 36, "r", WHITE, limit=1850)
     results_table(c, groups, 75, 322, 1840)
     c.box(64, 856, 1869, 185, PAPER)
     c.label(100, 905, "Screening only. The same seeds guided tuning, so a fresh comparison is still needed.", 39, "b", INK, limit=1785)
-    c.label(100, 974, f"DNF = no qualifying start by {r['search']:,} steps. Median shown only for complete groups. Lower is faster.", 33, "r", SUB)
+    c.label(100, 974, f"DNF = no qualifying start by {r['search']:,} steps. Median shown only when every seed qualifies.", 33, "r", SUB)
     c.label(75, 1082, "Source    /    results/stage2 + stage3     ·     lr = learning rate     ·     wd = weight decay     ·     clip = row norm limit", 29, "r", SUB)
     c.save(art / "social.png")
 
@@ -226,7 +226,7 @@ def draw_animation(art, groups):
             c.label(946, 180+89*i, LABELS[i], 20, "b", COLORS[i], limit=240)
             c.label(946, 211+89*i, f"Sustained   {time_label(group[0])}", 18, "r", SUB)
         c.label(490, 570, "Optimizer step", 20, "b", SUB, "m")
-        c.label(46, 617, f"Lines stop at the last evaluation. Labels show the final ≥99% result with {ref['horizon']:,} steps of follow-up.", 20, "r", SUB, limit=1110)
+        c.label(46, 617, f"Lines end at the last check. Labels show starts with ≥99% at every check for {ref['horizon']:,} more steps.", 20, "r", SUB, limit=1110)
         frames.append(c.image.quantize(colors=128))
     frames[0].save(art / "comparison.gif", save_all=True, append_images=frames[1:],
                    duration=[100] * (len(frames)-1) + [2300], loop=0, disposal=2)
@@ -253,8 +253,8 @@ def draw_poster(art, rows, groups):
         c.label(x+45, 878, head, 55, "b", INK, limit=858)
         for j, line in enumerate(lines):
             c.label(x+45, 975+j*71, line, 47, "r", SUB, limit=858)
-    c.label(135, 1314, "02    /    Faster on these screening seeds", 65, "b", BLUE)
-    c.label(135, 1410, "Steps to sustained 99% accuracy on held-out addition pairs. Lower values are faster.", 53, "r", SUB)
+    c.label(135, 1314, "02    /    Updates on these screening seeds", 65, "b", BLUE)
+    c.label(135, 1410, "Start of sustained 99% held-out accuracy. Lower values mean fewer training updates.", 53, "r", SUB)
     results_table(c, groups, 140, 1532, 2910)
     c.label(140, 2373, f"DNF means the step budget expired without a qualifying start. Medians require all {len(groups[0])} events here.", 48, "r", SUB)
     c.label(140, 2449, "lr = learning rate     ·     wd = weight decay     ·     clip = row norm limit     ·     A and B are local optimizer variants.", 43, "r", SUB)
@@ -265,12 +265,12 @@ def draw_poster(art, rows, groups):
     c.box(1874, 2691, 1189, 864, "#e5f6f1", 30)
     c.label(1930, 2788, "What this establishes", 63, "b", TEAL)
     for i, txt in enumerate([
-        f"B reached the criterion in {summary(groups[0])} steps",
-        f"at the median. Muon took {summary(groups[1])}.",
+        "The median qualifying start for B",
+        f"was step {summary(groups[0])} versus {summary(groups[1])} for Muon.",
         "These settings share a step budget.",
         "",
         "The same seeds informed selection.",
-        "The spread reflects both initialization",
+        "Each seed changed initialization",
         "and the train/test split. Independent",
         "confirmation remains pending.",
         "",

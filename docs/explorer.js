@@ -8,10 +8,13 @@ const percent = (value, n=1) => (value * 100).toFixed(n) + "%";
 const escapeHTML = value => String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const repo = "https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer/blob/main/";
 document.querySelectorAll("[data-file]").forEach(a => a.href = repo + a.dataset.file);
+const original = repo.replace("/main/", "/6e787db2fc44dc035f4628dce78a4bab738daaf8/src/fastgrok/");
+document.querySelectorAll("[data-original]").forEach(a => a.href = original + a.dataset.original);
 const colors = ["#00765e","#3451bf","#bc421a","#7645a9"];
 const unique = xs => [...new Set(xs)];
 const isMiss = r => r.sustained == null;
-const mark = r => !r ? "—" : isMiss(r) ? '<span class="miss">DNF</span>' : fmt(r.sustained);
+const mark = r => !r ? "—" : r.failedAt!=null ? '<span class="miss">DNF · failed</span>' :
+  isMiss(r) ? '<span class="miss">DNF</span>' : fmt(r.sustained);
 const taskNames = {mod_add_nanda:"Addition", mod_add_power:"Addition", mod_div_power:"Division",
                    s5_power:"S₅ composition", random_label_nanda:"Random labels"};
 const regime = r => taskNames[r.task] + (r.task === "s5_power" ? "" : " mod "+r.modulus) +
@@ -60,7 +63,7 @@ function introduction() {
       '<text x="170" y="177" fill="#546477" font-size="15">modulo '+p+'</text>'+
       '<text x="170" y="312" fill="#546477" font-size="13">Held-out pair · seed '+profile.seed+'</text></svg>';
   const med = i => median(focus.filter(r=>r.focus===i).map(r=>r.sustained));
-  $("lead").textContent = "On a "+p+"-position clock, addition wraps around. A one-layer transformer reached sustained 99% accuracy on held-out pairs in a median of "+med(0)+" steps with the AngularMuown variant and "+med(1)+" with Muon. Both settings were selected during screening.";
+  $("lead").textContent = "On a "+p+"-position clock, addition wraps around. Across "+seeds(focus).length+" screening seeds, the median start of sustained 99% held-out accuracy was step "+med(0)+" with the AngularMuown variant and "+med(1)+" with Muon. Both used a one-layer transformer. Verification took "+fmt(profile.horizon)+" more steps.";
   $("coverage").textContent = fmt(RUNS.length)+" records   /   "+seeds(RUNS).length+" screening seeds   /   "+RUNS.filter(isMiss).length+" DNF   /   confirmation pending";
 }
 
@@ -159,7 +162,10 @@ function chart() {
     tip.innerHTML="<b>Nearest recorded evaluation</b>"+selected.map((r,i)=>{
       if (step>r.steps) return "";
       const t=r.curves.filter(v=>v[0]<=frame).reduce((a,b)=>Math.abs(a[0]-step)<=Math.abs(b[0]-step)?a:b);
-      return tipDot(colors[i])+escapeHTML(chosenName(r))+" · "+fmt(t[0])+" → "+(valid(t[metric])?(loss?t[metric].toExponential(2):percent(t[metric],2)):"—");
+      const value=t[metric];
+      const label=!Number.isFinite(value)?"—":!loss?percent(value,2):
+        value===0?"0 (off log scale)":value.toExponential(2);
+      return tipDot(colors[i])+escapeHTML(chosenName(r))+" · "+fmt(t[0])+" → "+label;
     }).filter(Boolean).join("<br>");
     tip.style.left=Math.max(0,px+tip.offsetWidth+10>w?px-tip.offsetWidth-8:px+8)+"px";
     tip.style.top="35px";
@@ -170,8 +176,10 @@ function chart() {
   $("early").setAttribute("aria-pressed",early);
   $("full").setAttribute("aria-pressed",!early);
   const failure=selected.filter(r=>r.failedAt!=null).map(r=>"Numerical failure for "+chosenName(r)+" at step "+fmt(r.failedAt)+". Curves stop before the nonfinite loss. The run remains DNF and its final predictions are invalid. ").join("");
-  $("chartnote").textContent=failure+(loss ? "Evaluation loss uses float64 cross-entropy on decision logits. Nonpositive values are omitted from this logarithmic view. " : "")+
-    "Lines join recorded evaluations. "+(early && limit < maxStep?"Showing the first "+fmt(limit)+" steps. Choose Full run to check later drops. ":"Traces end at the last recorded step. ")+
+  const zeroes=loss ? selected.filter(r=>r.curves.some(t=>t[0]<=frame && t[metric]===0))
+    .map(r=>chosenName(r)+" first recorded zero loss at step "+fmt(r.curves.find(t=>t[metric]===0)[0])+". ").join("") : "";
+  $("chartnote").textContent=failure+(loss ? "Evaluation uses softmax cross-entropy on decision scores cast to float64, even when the training loss differs. The log scale omits nonpositive values. "+zeroes : "")+
+    "Lines join recorded evaluations. "+(early && limit < maxStep?"Early view ends at step "+fmt(limit)+". Choose Full run to check later drops. ":"Traces stop at the last plottable evaluation. ")+
     "The side panel always reports the full outcome. Hover for values.";
 }
 
@@ -189,7 +197,8 @@ function update(notice="") {
       ...matches.map(mark),median(observed.map(q=>q.sustained))+"<small>n = "+observed.length+"</small>"];
   }));
   $("examplesNote").textContent="Final recorded outputs on the first "+first.examples.length+" held-out pairs for seed "+first.seed+
-      ". A cross marks a wrong prediction. "+(first.task==="s5_power" ? "The input pair a, b applies a first, then b. Raw historical labels reversed the composition symbol." : "These examples illustrate the task. The accuracy curve uses the full held-out set.");
+      ". A cross marks a wrong prediction. "+(first.task==="s5_power" ? "Indices follow lexicographic order from zero. The first permutation acts first. The original prompt used the opposite convention for the composition symbol. " : "")+
+      "The archived examples use the highest softmax score. Accuracy uses the largest raw decision score over each example in the full held-out set. Ties can differ.";
   $("predictions").innerHTML=table(["Problem","Target",...selected.map((r,i)=>tipDot(colors[i])+escapeHTML(chosenName(r)))],
     first.examples.map(([prompt,truth],j)=>[escapeHTML(prompt),truth,...selected.map(r=>{
       const sample=r.examples[j];
@@ -206,10 +215,11 @@ function records(notice="") {
   rows.sort((a,b)=>key==="id"?a.id.localeCompare(b.id):key==="collapse"?b.collapse-a.collapse:
     (a[key]??Infinity)-(b[key]??Infinity));
   $("status").textContent=notice+rows.length+" of "+available.length+" runs match. "+selected.length+" selected.";
-  $("records").innerHTML=table(["Include · run ID","Train","First","Sustained","Drops","Final test","Seconds"],rows.map(r=>[
+  $("records").innerHTML=table(["Include · run ID","Train","First","Sustained","Verified","Drops","Final test","Seconds"],rows.map(r=>[
     '<label><input type="checkbox" value="'+escapeHTML(r.id)+'" '+(selected.includes(r)?"checked":"")+'>'+
     escapeHTML(nameFor(r)+" / "+setup(r)+" / "+r.loss)+'</label><a href="'+repo+escapeHTML(r.source)+'">'+escapeHTML(r.id)+' ↗</a>',
-    fmt(r.train),fmt(r.first),mark(r),fmt(r.collapse),r.failedAt!=null?'<span class="miss">Failed at '+fmt(r.failedAt)+'</span>':percent(r.final,2),r.wall==null?"—":r.wall.toFixed(2)
+    fmt(r.train),fmt(r.first),mark(r),isMiss(r)?"—":fmt(r.sustained+r.horizon),fmt(r.collapse),
+    r.failedAt!=null?'<span class="miss">Failed at '+fmt(r.failedAt)+'</span>':percent(r.final,2),r.wall==null?"—":r.wall.toFixed(2)
   ]));
   $("records").querySelectorAll("input").forEach(box=>{
     box.closest("tr").dataset.selected=box.checked;

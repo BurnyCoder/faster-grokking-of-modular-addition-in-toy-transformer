@@ -31,6 +31,7 @@
     td,th { padding:7px 5px; border-bottom:1px solid var(--border) }
     th { color:var(--mute); font-weight:500 }
     .bad { color:var(--bad) }
+    #failure { border-left:3px solid var(--bad); padding:7px 12px; overflow-wrap:anywhere }
     pre { max-height:220px; overflow:auto; background:#0b1528; padding:16px; border-radius:7px; white-space:pre-wrap; overflow-wrap:anywhere }
     input,button { padding:9px 14px; background:#0b1528; border:1px solid #536988; color:var(--fg); border-radius:6px; font-size:15px }
     input { width:100% }
@@ -52,6 +53,7 @@
   </header>
   <div class="row"><span id="run">Waiting for the first evaluation</span><span id="hw"></span></div>
   <p id="method"></p>
+  <p id="failure" class="bad" role="alert" hidden></p>
   <div class="kpis">
     <div><span>Optimizer step</span><b id="kStep">—</b></div>
     <div><span>Training accuracy</span><b class="train" id="kTrainAcc">—</b></div>
@@ -68,12 +70,12 @@
     <section>
       <div class="row"><h2>Evaluation cross-entropy</h2><small><span class="train">● Training</span> &nbsp; <span class="held">● Held out</span></small></div>
       <div id="lossPlot"></div>
-      <p>Float64 diagnostic on decision logits. Log scale excludes zeros.</p>
+      <p>Softmax cross-entropy on scores cast to float64. This can differ from the training objective. The log scale excludes zeros.</p>
     </section>
     <section>
       <h2>Held-out examples</h2>
       <div class="scroll"><table><thead><tr><th>Problem</th><th>Target</th><th>Prediction</th><th>Top score</th><th>Outcome</th></tr></thead><tbody id="sampleBody"></tbody></table></div>
-      <p>Targets are shown for comparison. The model sees only the input tokens.</p>
+      <p>Targets are shown for comparison. Top scores are model probabilities, rounded for display. They can differ from observed accuracy.</p>
     </section>
     <section>
       <h2>Token embedding spectrum</h2>
@@ -88,7 +90,7 @@
         <label>Second input<input id="inB" type="number" step="1" min="0" value="85" required></label>
         <button id="submit">Load and predict</button>
       </form>
-      <p>Use a trusted local checkpoint. Division requires a nonzero denominator. For permutations, the second acts after the first.</p>
+      <p>Use a trusted local checkpoint with matching metadata. Division requires a nonzero denominator. Permutations use zero-based lexicographic indices. The second acts after the first.</p>
       <pre id="inferLog" role="status">Ready for inference.</pre>
     </section>
   </div>
@@ -98,7 +100,8 @@
 const $=id=>document.getElementById(id);
 const replay=new URLSearchParams(location.search).has("replay");
 const format=v=>v==null?"—":v.toLocaleString("en-US");
-const percent=v=>v==null?"—":(v*100).toFixed(2)+"%";
+// Avoid reporting a rounded value as a perfect score or a true zero.
+const percent=v=>v==null?"—":v>0&&v<.00005?"<0.01%":v<1&&v>=.99995?">99.99%":(v*100).toFixed(2)+"%";
 const color=["#54e1b5","#80baff"];
 let rows=[], current=null;
 
@@ -122,8 +125,9 @@ function plot(id, loss=false, bars=null) {
     const v=loss?10**Math.round(lo+(hi-lo)*i/n):i*hi/n;
     marks+='<path stroke="#364968" d="M56 '+y(v)+' h573"/>'+label(46,y(v)+4,loss?v.toExponential(0):bars?v.toFixed(1):(v*100)+"%","end");
   }
-  for(let i=0;i<=5;i++) {
-    const value=Math.round((bars?1:0)+(end-(bars?2:0))*i/5);
+  const first=bars?1:0, span=ticks.at(-1)[0]-first, count=Math.min(5,span);
+  for(let i=0;i<=count;i++) {
+    const value=first+(count?Math.round(span*i/count):0);
     marks+=label(x(value),220,format(value));
   }
   if(bars) {
@@ -132,7 +136,10 @@ function plot(id, loss=false, bars=null) {
     metrics.forEach((metric,i)=>{
       let points=[];
       function flush(){
-        if(points.length) marks+='<polyline stroke="'+color[i]+'" stroke-width="2.5" stroke-linejoin="round" fill="none" points="'+points.join(" ")+'"/>';
+        if(points.length===1){
+          const [cx,cy]=points[0].split(",");
+          marks+='<circle fill="'+color[i]+'" r="3.5" cx="'+cx+'" cy="'+cy+'"/>';
+        }else if(points.length) marks+='<polyline stroke="'+color[i]+'" stroke-width="2.5" stroke-linejoin="round" fill="none" points="'+points.join(" ")+'"/>';
         points=[];
       }
       for(const row of ticks) {
@@ -166,7 +173,8 @@ function update(run,method,hardware,wall,examples) {
 }
 function diagnostic(mech,spectrum) {
   $("kCos").textContent=mech?.nlm_grad_weight_cos?.toFixed(4)??"—";
-  $("mechNote").textContent=mech?"Diagnostic step "+format(mech.step)+". Cosine compares gradients and weights. Bars show Fourier norms, excluding frequency zero.":"No diagnostic received yet.";
+  $("mechNote").textContent=mech?"Diagnostic step "+format(mech.step)+". Cosine compares gradients and weights. "+
+    (spectrum?.length?"Bars show the norm across embedding dimensions for each nonzero Fourier frequency of the numerical token rows.":"No embedding spectrum was sent for this step."):"No diagnostic received yet.";
   if(spectrum?.length)plot("specPlot",false,spectrum);
   else $("specPlot").textContent="No spectrum available.";
 }
@@ -180,6 +188,10 @@ if(replay) {
   const data=document.createElement("script"); data.src="../docs/archive.js";
   data.onload=()=>{
     const r=window.RUNS.find(r=>r.diagnostics), d=r.diagnostics;
+    const source=document.createElement("a");
+    source.href="https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer/blob/main/"+r.source;
+    source.textContent="Original record ↗";
+    $("historyNote").append(" ",source);
     rows=r.curves;
     update(r.id,"One-layer addition · "+r.name+" · training fraction "+percent(r.fraction)+" · seed "+r.seed,d.hardware,d.wall,
       r.examples.slice(0,6).map((s,i)=>[...s,d.scores[i]]));
@@ -195,9 +207,17 @@ if(replay) {
   stream.onerror=()=>{$("status").textContent="Disconnected · retrying"};
   stream.onmessage=({data})=>{
     const ev=JSON.parse(data);
+    if(ev.type==="numerical_failure"){
+      // The last valid values remain available, with their actual step, for inspection.
+      $("failure").textContent="Numerical failure in "+ev.run_id+" at step "+format(ev.step)+". "+
+        (current===ev.run_id?"The charts show the last received evaluations. ":"")+ev.reason;
+      $("failure").hidden=false;
+      return;
+    }
     if(ev.type==="eval"){
       const m=ev.metrics;
       if(current!==ev.run_id || m.step===0) {
+        $("failure").hidden=true;
         current=ev.run_id; rows=[]; diagnostic(null,null);
       }
       rows=rows.filter(t=>t[0]<m.step);
