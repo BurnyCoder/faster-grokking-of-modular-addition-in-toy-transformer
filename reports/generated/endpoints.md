@@ -1,6 +1,6 @@
-# Independent CPU checks
+# Archived CPU checks
 
-Checked 43 retained final models from 269 recorded runs. 20 have [pinned public weights](hub.json). The remaining 23 were available locally. There were 0 models with mismatched train or held-out correct counts and 0 mismatched example decisions.
+The saved CPU evaluation covered 43 retained final models from 269 recorded runs. 20 have [pinned public weights](hub.json). The remaining 23 were available locally. There were 0 models with mismatched train or held-out correct counts and 0 mismatched example decisions.
 
 An independent implementation of the task rules checked 16 splits and 3,228 recorded labels and correctness flags. Ordered train/test overlap totaled 0. The model forward pass uses the project code. Counts are integers recovered from the archived proportions and compared with CPU class decisions. Only the retained endpoints allow prediction checks. An invalid prediction can still have a consistent correctness flag. See [numerical failure handling](../reviews/technical-audit.md).
 

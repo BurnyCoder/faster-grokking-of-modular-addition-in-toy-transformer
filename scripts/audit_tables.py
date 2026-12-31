@@ -119,7 +119,8 @@ class Tables:
         checks = ["# Archive checks", "", self.overview(), "",
                   f"The [reconstruction](../../docs/data/audit.json) contains {len(self.groups)} distinct settings under the specified grouping. "
                   f"{sum(len(g['ids'])==1 for g in self.groups)} have a single run. Only {sum(g['seeds']==[101,102,103] for g in self.groups)} have exactly the full screening triplet. "
-                  f"There were {sum(s['discrepancies'].values())} discrepancies between the recorded stability fields and independent reconstruction or integrity checks. "
+                  f"The [archive checks](../../scripts/audit_archive.py) reported {sum(s['discrepancies'].values())} discrepancies in the fields they compare. "
+                  "See [observation coverage](monitoring.md) for nonfinite losses, inconsistent gradient summaries and limitations of the historical counters. "
                   f"Matched each saved configuration against its log. Checked {s['logged_evaluations']:,} logged evaluations for accuracy and available training time at the printed precision, plus {s['logged_examples']:,} logged example strings. The logs contain a subset of evaluations and examples and share the trainer that wrote the results. Agreement establishes internal consistency only. "
                   f"Across {len(initial)} Track 1A task, split and seed groups, {sum(len(v)==1 for v in initial.values())} have identical initial held-out accuracy and loss within each group. This supports a common start but cannot establish equality of every weight.", "",
                   "## Replication and missing evidence",""]
