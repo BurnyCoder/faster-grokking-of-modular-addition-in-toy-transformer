@@ -2,7 +2,7 @@
 
 Global context:
     Orchestrates reproducible staged runs from Stage 1 (single-seed Candidate A pilot)
-    through Stage 7 (alternative methods) with `--skip-existing` resume safety, optional
+    through Stage 4 (screening and controls) with existing results skipped by default, optional
     live dashboard streaming (`--dashboard-url http://127.0.0.1:8765`), and strict
     separation of screening seeds `{101..105}` from confirmation seeds `{0..19}`.
 """
@@ -69,7 +69,7 @@ def power_p97_task(
 
 
 def power_2l_model(**overrides: Any) -> ModelConfig:
-    """Canonical Power 2-layer Pre-LN GELU Transformer (422,784 params, grokfast/cliptogrok)."""
+    """Historical local Power-style 2-layer pre-LN GELU Transformer."""
     kwargs: dict[str, Any] = dict(
         name="power_2l",
         d_model=128,
@@ -3334,7 +3334,7 @@ def build_stage4d_power_track2_sphere_configs(dashboard_url: str | None = None) 
                     f"S4-03_track2A_cliptogrok_verbatim_lion_c1.75_wd0_s{s}",
                     "stage4",
                     "2",
-                    "Track 2A (Sphere 1.75, verbatim cliptogrok): Lion + RowClip (c=1.75, wd=0, clip1d=True) + log1p-CE",
+                    "Track 2A (Sphere 1.75, Clip to Grok adaptation): Lion + RowClip (c=1.75, wd=0, clip1d=True) + log1p-CE",
                     OptimizerConfig(
                         name="lion",
                         lr=1e-3,
@@ -3348,7 +3348,7 @@ def build_stage4d_power_track2_sphere_configs(dashboard_url: str | None = None) 
                     search_budget=sb,
                     stability_horizon=sh,
                     model_overrides=t2_sphere,
-                    notes="Exact verbatim Volchkov & Rivlin (cliptogrok) Track 2 reproduction on Power 2L p=97.",
+                    notes="Historical ID retained. Local pre-LN residual and position clipping differ from Clip to Grok.",
                     dashboard_url=dashboard_url,
                 ),
                 _make_power_screen(

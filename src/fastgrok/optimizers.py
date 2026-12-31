@@ -4,14 +4,11 @@ Global context:
     Directly reuses verified upstream optimizer packages (`torch.optim.AdamW`,
     `lion_pytorch.Lion`, and `NVIDIA-NeMo/Emerging-Optimizers`: `Muon`,
     `AdaptiveMuon` [NorMuon], `MuonHyperball`, `Scion`, `SOAP`,
-    `OrthogonalizedOptimizer`, `muon_utils.newton_schulz`) alongside faithful
-    implementations of:
-      - `GoMuonOptimizer` (Che, 2026, arXiv:2608.09763 Eqs. 17-35) with Review #1 C7,
-        Review #2 C3, and Review #3 M1/M2 hardening: active-token slicing in `_bwd_hook`
-        (preventing 67-75% zero-grad token contamination of `cov_a` & 3x-4x under-shrinkage
-        of `cov_b`), scale-normalized float32 Gram -> float64 OAS shrinkage (~1e-7..8e-7 OAS
-        rel error, up to ~2.4e-3 on P_A for spiked Layer-0 activations), dimension-batched
-        exact float64 `eigh` (~2.2e-9 parity), Eq. (35) aspect scaling `sqrt(max(1,m/n))`,
+    `OrthogonalizedOptimizer`, `muon_utils.newton_schulz`) alongside local variants of:
+      - `GoMuonOptimizer` (Che, 2026, https://arxiv.org/pdf/2608.09763 Eqs. 17-35)
+        with active-token slicing in `_bwd_hook`, scale-normalized float32 Gram,
+        float64 OAS shrinkage, dimension-batched float64 eigendecomposition,
+        Eq. (35) aspect scaling `sqrt(max(1,m/n))`,
         float64 `B_bar` preservation across checkpoint resume, and selectable SVD vs Polar Express.
       - `AngularMuownOptimizer` (Hubler et al., 2026, arXiv:2606.23637 Alg. 1) with
         post-clip `w -> (g, U)` re-sync and decoupled radial Adam LR.
@@ -64,9 +61,9 @@ def polar_factor(
         LAPACK/cuSOLVER float32 underflow at tiny post-memorization gradients.
     """
     mat32 = mat.to(torch.float32)
-    norm_val = torch.linalg.vector_norm(mat32)
-    # Branchless GPU-safe zero check (no `.item()` sync; avoids 0/0 NaNs in muon_utils).
-    is_zero = norm_val <= 1e-30
+    # Squaring tiny entries in float32 can underflow before normalization.
+    # Only an exactly zero input should short-circuit the polar iteration.
+    is_zero = mat32.abs().amax() == 0
     safe_mat = torch.where(is_zero, torch.zeros_like(mat32), mat32)
 
     if method == "svd":
@@ -116,7 +113,7 @@ def _make_eo_ortho_fn(
 
 
 def oas_shrinkage_fp64(cov: torch.Tensor, n_samples: int) -> torch.Tensor:
-    """Scale-invariant Oracle Approximating Shrinkage (OAS) in IEEE-754 float64 (GPU-only).
+    """Trace-normalized Oracle Approximating Shrinkage (OAS) in float64.
 
     Local explanation:
         Normalizes `cov` by its mean diagonal variance `tr(S)/d` so `tr(S_norm) = d`
@@ -156,11 +153,8 @@ def _normalized_gram_fp64(mat: torch.Tensor) -> torch.Tensor:
 
     Local explanation:
         Casts `mat` to float32, normalizes by its max absolute entry (preventing float32
-        underflow down to 1e-37), runs the `(d, N) @ (N, d)` GEMM in fast float32 (~50x
-        faster than float64 on consumer GeForce GPUs), and casts the small `(d, d)` Gram
-        matrix to float64 for OAS shrinkage. Empirically yields ~1e-7..8e-7 relative error
-        on OAS matrices (up to ~2.4e-3 on M^{-1/4} for heavily spiked Layer-0 activations;
-        Review #3 M2).
+        underflow down to 1e-37), runs the `(d, N) @ (N, d)` GEMM in float32,
+        and casts the resulting Gram matrix to float64 for OAS shrinkage.
     """
     d = mat.shape[-1]
     if mat.numel() == 0:
@@ -176,13 +170,12 @@ def _normalized_gram_fp64(mat: torch.Tensor) -> torch.Tensor:
 
 
 def inv_fourth_root_spd_batch(mats_fp64: list[torch.Tensor], eig_floor: float = 1e-6) -> list[torch.Tensor]:
-    """Compute exact float64 `M^{-1/4}` for a batch of same-shape SPD matrices.
+    """Compute `M^{-1/4}` using float64 eigendecomposition and float32 output.
 
     Local explanation:
         Stacks same-dimension `(d, d)` float64 factors into `(B, d, d)` and runs batched
-        `torch.linalg.eigh`. For `d <= 256` on CUDA devices, CPU multi-threaded batched
-        float64 `eigh` is ~4.8x faster than cuSOLVER while producing exact IEEE-754 float64
-        eigendecompositions; larger `d > 256` runs batched on the target device.
+        `torch.linalg.eigh`. Small CUDA factors transfer to CPU for the solve,
+        adding a synchronization point within the measured optimizer step.
     """
     if not mats_fp64:
         return []
@@ -415,7 +408,7 @@ class AngularMuownOptimizer(torch.optim.Optimizer):
     """AngularMuown: Oblique-manifold Muon with explicit angular schedule (Hubler et al. 2026).
 
     Global context:
-        Implements Algorithm 1 of Hubler, Lion, Orvieto, & He (2026, arXiv:2606.23637),
+        Adapts Algorithm 1 of Hubler et al. (2026, https://arxiv.org/pdf/2606.23637),
         re-syncing `g = ||W||_row` and `U = W / g` from `w` at the start of every step
         so post-step `RowClip` never drifts out of sync with internal state (Review #2 C7),
         and decoupling `radial_lr` (`aux_lr`) + `beta1=0.9` for the radial Adam scale update.
@@ -803,7 +796,7 @@ def _split_model_parameters(
 
 
 def build_optimizer(model: nn.Module, cfg: OptimizerConfig) -> CompositeOptimizer:
-    """Construct the requested optimizer with exact upstream math and TF32=off hygiene."""
+    """Construct the requested upstream optimizer or explicitly documented variant."""
     if cfg.name == "go_muon" and cfg.apply_spectral_to_embed_head:
         raise ValueError("go_muon requires hidden nn.Linear modules; set apply_spectral_to_embed_head=False")
     if cfg.name == "muon_hyperball" and cfg.row_clip_max_norm is not None and cfg.row_clip_max_norm > 0.0:

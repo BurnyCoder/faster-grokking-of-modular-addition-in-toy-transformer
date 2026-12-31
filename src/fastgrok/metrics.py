@@ -29,7 +29,7 @@ import torch.nn.functional as F
 
 from fastgrok.config import LossConfig, ModelConfig, OptimizerConfig
 from fastgrok.data import DatasetBundle
-from fastgrok.losses import float64_cross_entropy, predict_logits
+from fastgrok.losses import accurate_cross_entropy, float64_cross_entropy, predict_logits
 
 
 def compute_stability_metrics(
@@ -48,6 +48,8 @@ def compute_stability_metrics(
         Prevents both transient-spike exploitation (Wang 2607.20512) and end-of-budget
         truncation loopholes (Adversarial Review #1 C3).
     """
+    if search_budget < 0 or stability_horizon < 0:
+        raise ValueError("Budgets must be nonnegative")
     if not eval_history:
         return {
             "t_train_99": None,
@@ -63,7 +65,10 @@ def compute_stability_metrics(
             "collapse_count_after_99": 0,
             "collapsed": False,
             "dnf_tr": True,
-            "dnf_te": True,
+            "dnf_te": False,
+            "collapse_episodes_after_99": 0,
+            "horizon_min_test_acc": None,
+            "horizon_collapse_count": 0,
             "rmst_99": float(search_budget),
             "rmst_95": float(search_budget),
             "final_train_acc": 0.0,
@@ -74,6 +79,12 @@ def compute_stability_metrics(
     tr_accs = [float(r["train_acc"]) for r in eval_history]
     te_accs = [float(r["test_acc"]) for r in eval_history]
     walls = [float(r["train_wall_s"]) for r in eval_history]
+    if steps[0] < 0 or any(b <= a for a, b in zip(steps, steps[1:])):
+        raise ValueError("Evaluation steps must be nonnegative and strictly increasing")
+    if any(not 0 <= a <= 1 for a in tr_accs + te_accs):
+        raise ValueError("Accuracy must be finite and in [0, 1]")
+    if any(not math.isfinite(w) or w < 0 for w in walls) or any(b < a for a, b in zip(walls, walls[1:])):
+        raise ValueError("Training time must be finite, nonnegative and nondecreasing")
     max_step = steps[-1]
 
     t_train_99 = next((s for s, a in zip(steps, tr_accs) if a >= 0.99), None)
@@ -205,6 +216,8 @@ def compute_fourier_diagnostics(
         return {"applicable": False}
 
     p = dataset.modulus
+    if p < 3 or p % 2 == 0:
+        return {"applicable": False, "reason": "Paired modes require an odd modulus >= 3"}
     model_was_training = model.training
     model.eval()
 
@@ -213,9 +226,10 @@ def compute_fourier_diagnostics(
     bs = 2048
     for i in range(0, len(dataset.all_inputs), bs):
         out = predict_logits(model, dataset.all_inputs[i : i + bs], loss_cfg=loss_cfg)
-        chunks.append(out[:, :p].to(torch.float64))
-    logits_full = torch.cat(chunks, dim=0)  # (p^2, p)
-    logits_grid = logits_full.view(p, p, p)  # (a, b, c)
+        # Include special-token logits when they are possible model predictions.
+        chunks.append(out.to(torch.float64))
+    logits_full = torch.cat(chunks, dim=0)
+    logits_grid = logits_full.view(p, p, -1)  # (a, b, output class)
 
     # 2D DFT along (a, b) axes on raw logits AND softmax-invariant class-centered logits (Review #4 C3).
     fft2 = torch.fft.fft2(logits_grid, dim=(0, 1))
@@ -251,7 +265,7 @@ def compute_fourier_diagnostics(
     _, full_neff = _ipr_and_neff(full_non_dc)
 
     # Rank conjugate pairs k in {1..half} by descending power in the task-aligned family.
-    order = np.argsort(-pair_powers)  # 0-indexed -> freq k = idx + 1
+    order = np.argsort(-pair_powers, kind="stable")  # break ties by increasing frequency
     train_mask = dataset.train_mask
     test_mask = ~train_mask
     targets_all = dataset.all_targets
@@ -269,9 +283,9 @@ def compute_fourier_diagnostics(
             keep[p - fk, b2] = True
             excl[fk, b1] = False
             excl[p - fk, b2] = False
-        restr_logits = torch.fft.ifft2(fft2 * keep.unsqueeze(-1), dim=(0, 1)).real.reshape(p * p, p)
-        excl_logits = torch.fft.ifft2(fft2 * excl.unsqueeze(-1), dim=(0, 1)).real.reshape(p * p, p)
-        restr_test_acc = float((restr_logits[test_mask].argmax(dim=-1) == targets_all[test_mask]).float().mean().item())
+        restr_logits = torch.fft.ifft2(fft2 * keep.unsqueeze(-1), dim=(0, 1)).real.reshape(p * p, -1)
+        excl_logits = torch.fft.ifft2(fft2 * excl.unsqueeze(-1), dim=(0, 1)).real.reshape(p * p, -1)
+        restr_test_acc = float((restr_logits[test_mask].argmax(dim=-1) == targets_all[test_mask]).double().mean().item())
         restr_test_loss = float(float64_cross_entropy(restr_logits[test_mask], targets_all[test_mask]).item())
         excl_train_loss = float(float64_cross_entropy(excl_logits[train_mask], targets_all[train_mask]).item())
         return restr_test_acc, restr_test_loss, excl_train_loss
@@ -286,17 +300,25 @@ def compute_fourier_diagnostics(
             "excluded_train_loss": e_loss,
         }
 
-    # Exact adaptive K_95 via binary search over 1..half (no coarse jumps across 21..56, Review #2 M6).
+    # Prefix accuracy can fall when an opposing mode is added. Test every prefix
+    # in order. With only (k, ±k) modes the inverse FFT is a function of a±b,
+    # so we need p representative score vectors per prefix, not p² full grids.
+    # https://docs.pytorch.org/docs/stable/generated/torch.fft.fft2.html
     k_95: Optional[int] = None
-    if _eval_prefix(half)[0] >= 0.95:
-        lo, hi = 1, half
-        while lo < hi:
-            mid = (lo + hi) // 2
-            if _eval_prefix(mid)[0] >= 0.95:
-                hi = mid
-            else:
-                lo = mid + 1
-        k_95 = lo
+    ks = torch.as_tensor(order + 1, device=fft2.device)
+    coeff = fft2[ks, -ks if is_sub else ks]
+    vals = torch.arange(p, device=fft2.device)
+    angle = ((ks[:, None] * vals) % p).double() * (2 * math.pi / p)
+    phase = torch.polar(torch.ones_like(angle), angle)
+    # DC plus each complex coefficient and its conjugate. The common positive
+    # inverse FFT divisor p² cancels in the argmax.
+    scores = fft2[0, 0].real + (2 * (phase[..., None] * coeff[:, None, :]).real).cumsum(0)
+    orbit = (vals[:, None] + (-vals if is_sub else vals)).remainder(p).reshape(-1)[test_mask]
+    predicted = scores.argmax(dim=-1)[:, orbit]
+    hits = (predicted == targets_all[test_mask]).sum(dim=-1)
+    qualifying = torch.where(100 * hits >= 95 * predicted.size(1))[0]
+    if qualifying.numel():
+        k_95 = int(qualifying[0].item()) + 1
 
     # Embedding 1D DFT spectrum over the p numeric token rows.
     emb_weight = (
@@ -314,6 +336,8 @@ def compute_fourier_diagnostics(
 
     return {
         "applicable": True,
+        "output_classes": logits_full.size(-1),
+        "prefix_search": "all_ordered_conjugate_pairs",
         "family_power_share": float(family_power_share),
         "centered_family_power_share": float(centered_family_power_share),
         "common_mode_power_share": float(common_mode_power_share),
@@ -370,16 +394,17 @@ def compute_geometry_diagnostics(model: nn.Module) -> dict[str, float]:
 
 
 def compute_ce_zero_sum_error(logits: torch.Tensor, targets: torch.Tensor) -> dict[str, float]:
-    """Audit float32 stock-CE zero-sum logit-gradient violation |1^T g| and Softmax Collapse.
+    """Compare stock and cancellation-resistant CE on the same detached logits.
 
     Local explanation:
-        Computes autograd logit gradients for stock float32 `F.cross_entropy` vs. exact
-        float64 `F.cross_entropy` on detached logits to quantify Softmax Collapse onset
+        Recompute both CE gradients irrespective of which objective trained the network.
+        Use a higher-precision log1p reference to quantify Softmax Collapse onset
         (Prieto et al. 2501.04697; Janati et al. 2608.07436 §4.4).
     """
     z32 = logits.detach().to(torch.float32).requires_grad_(True)
     loss32 = F.cross_entropy(z32, targets)
     g32 = torch.autograd.grad(loss32, z32)[0]
+    g_acc = torch.autograd.grad(accurate_cross_entropy(z32, targets), z32)[0]
     row_sum_err = float(g32.sum(dim=-1).abs().max().item()) * float(logits.shape[0])
     # Exact float64 cancellation-resistant reference (Review #2 M3: avoids stock fp64 collapse > 36.7).
     z64 = logits.detach().to(torch.float64).requires_grad_(True)
@@ -398,6 +423,7 @@ def compute_ce_zero_sum_error(logits: torch.Tensor, targets: torch.Tensor) -> di
     sc_frac = float(((per32 == 0.0) & (per64 > 0.0)).float().mean().item())
     return {
         "stock_ce_zero_sum_max_err": row_sum_err,
+        "log1p_ce_zero_sum_max_err": float(g_acc.sum(dim=-1).abs().max().item()) * logits.shape[0],
         "stock_ce_rel_grad_err": rel_err,
         "softmax_collapse_frac": sc_frac,
     }

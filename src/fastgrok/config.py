@@ -94,6 +94,8 @@ class ModelConfig:
     normalized_readout: bool = False  # Track 2 unit-norm readout with scale tau
     readout_tau: float = 10.0
     spherical_residuals: bool = False  # Track 2 Yildirim 2603.05228 negative control
+    # Old JSON has no selector. Preserve its unnormalized attention skip.
+    power_architecture: Literal["local_preln", "grokfast"] = "local_preln"
 
 
 @dataclass
@@ -227,19 +229,18 @@ def load_env_defaults() -> dict[str, str]:
     }
 
 
-def configure_determinism_and_precision(seed: int) -> torch.device:
-    """Seed Python, NumPy, and PyTorch RNGs and strictly disable TF32 precision loss.
+def configure_determinism_and_precision(seed: int, device: str | None = None) -> torch.device:
+    """Seed CPU RNGs and avoid CUDA discovery when CPU is explicitly requested.
 
-    Local explanation:
-        Sets identical seeds across CPU and CUDA and turns off TF32 matmul/cuDNN
-        rounding so float32 comparisons remain faithful to exact IEEE-754 float32.
-    Global context:
-        Required by Hampton et al. (2026, arXiv:2611.03156 §S6.1) and Adversarial Review #1
-        to avoid 10-bit TF32 mantissa truncation on Blackwell/Ampere GPUs.
+    An archived configuration may request CUDA. FASTGROK_DEVICE=cpu takes
+    precedence. Seeding does not guarantee bitwise cross-platform agreement.
+    https://docs.pytorch.org/docs/stable/notes/randomness.html
     """
     random.seed(seed)
     np.random.seed(seed)
-    torch.manual_seed(seed)
+    torch.random.default_generator.manual_seed(seed)
+    if device == "cpu" or os.getenv("FASTGROK_DEVICE", "").lower() == "cpu":
+        return torch.device("cpu")
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
         # Disable TF32 so matmuls use true 23-bit IEEE-754 float32 mantissa.

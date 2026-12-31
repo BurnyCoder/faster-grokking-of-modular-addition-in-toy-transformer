@@ -1,16 +1,7 @@
-"""GPU-resident training engine with chunk-level CUDA timing, CUDAGraph, and live logging.
+"""Training, evaluation and logging for CPU or CUDA.
 
-Global context:
-    Implements the high-throughput training loop hardened against all Review #2 findings:
-      - Chunk-level CUDA synchronization at eval boundaries ONLY (zero twice-per-step
-        `torch.cuda.synchronize()` or `.item()` stalls inside timed training intervals!).
-      - Exact `early_stop_after_verified` inside `if do_eval:` covering off-cadence
-        crossings, relapse-then-recovery, and non-recovery cleanly (Review #2 C5).
-      - Working `CUDAGraph` capture on side stream with `AdamW(capturable=True)` and
-        rollback-safe capture (Review #2 C6); honest fallback logging when Inductor is absent.
-      - Raw unmutated `nlm_grad_weight_cos` measured BEFORE `comp_opt.step()` (Review #2 M2).
-      - Complete resumable checkpoints storing pure weights (`weights_only=True`) alongside
-        optimizer state and JSON metadata (Review #2 C10).
+Timed updates exclude diagnostics and post-update training accuracy checks.
+Earlier records used a different monitoring protocol. See the technical review.
 """
 
 from __future__ import annotations
@@ -30,7 +21,9 @@ import torch.nn as nn
 
 from fastgrok.config import HAS_WINDOWS_CL, ExperimentConfig, LossConfig
 from fastgrok.data import DatasetBundle
-from fastgrok.losses import compute_loss, float64_cross_entropy, get_readout_weight, harmonic_logits, predict_logits
+from fastgrok.losses import (
+    compute_loss, float64_cross_entropy, get_readout_weight, prediction_probabilities, predict_logits,
+)
 from fastgrok.metrics import (
     compute_ce_zero_sum_error,
     compute_fourier_diagnostics,
@@ -105,8 +98,10 @@ def sample_predictions(
     x = dataset.test_inputs[:n]
     y = dataset.test_targets[:n]
     logits = predict_logits(model, x, loss_cfg=loss_cfg)
-    probs = torch.softmax(logits.to(torch.float64), dim=-1)
-    top_p, top_idx = torch.topk(probs, k=min(3, probs.shape[-1]), dim=-1)
+    probs = prediction_probabilities(logits, loss_cfg)
+    # Stable sort breaks prediction ties in the same order as argmax during evaluation.
+    top_idx = logits.argsort(dim=-1, descending=True, stable=True)[:, :3]
+    top_p = probs.gather(-1, top_idx)
 
     rows: list[dict[str, Any]] = []
     for i in range(n):
@@ -128,6 +123,24 @@ def sample_predictions(
     if was_train:
         model.train()
     return rows
+
+
+@torch.no_grad()
+def _training_accuracy(
+    model: nn.Module, dataset: DatasetBundle, loss_cfg: LossConfig, chunk_size: int = 2048,
+) -> float:
+    """Observe the complete post-update training split, including short final batches."""
+    was_training = model.training
+    model.eval()
+    try:
+        correct = 0
+        for i in range(0, len(dataset.train_inputs), chunk_size):
+            batch = slice(i, i + chunk_size)
+            predicted = predict_logits(model, dataset.train_inputs[batch], loss_cfg).argmax(-1)
+            correct += int((predicted == dataset.train_targets[batch]).sum().item())
+        return correct / len(dataset.train_inputs)
+    finally:
+        model.train(was_training)
 
 
 def compute_next_verified_target(
@@ -178,13 +191,15 @@ def _save_checkpoint_bundle(
     mech_history: list[dict[str, Any]],
     stability: dict[str, Any],
     final_samples: list[dict[str, Any]],
+    stream_state: dict[str, Any],
+    collapse_probe: Optional[dict[str, float]],
 ) -> Path:
     """Save weights as pure tensor `.pt` (loadable with weights_only=True) + sibling JSON/opt."""
     ckpt_base.parent.mkdir(parents=True, exist_ok=True)
     # Pure tensor state_dict only -> safe for torch.load(..., weights_only=True) in dashboard!
     torch.save({k: v.detach().cpu() for k, v in model.state_dict().items()}, ckpt_base)
     opt_path = ckpt_base.with_suffix(".opt.pt")
-    torch.save(comp_opt.state_dict(), opt_path)
+    torch.save({**comp_opt.state_dict(), "stream_state": stream_state}, opt_path)
     meta_path = ckpt_base.with_suffix(".meta.json")
     meta_path.write_text(
         json.dumps(
@@ -197,6 +212,7 @@ def _save_checkpoint_bundle(
                 "sample_predictions": final_samples,
                 "eval_history": eval_history,
                 "mech_history": mech_history,
+                "collapse_probe": collapse_probe,
             },
             indent=2,
         ),
@@ -223,8 +239,11 @@ def run_training_loop(
 
     n_train = len(dataset.train_inputs)
     batch_size = cfg.task.batch_size if cfg.task.batch_size is not None else n_train
-    is_full_batch = batch_size >= n_train
-    steps_per_epoch = 1.0 if is_full_batch else float(math.ceil(n_train / batch_size))
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
+    batch_size = min(n_train, batch_size)
+    is_full_batch = batch_size == n_train
+    steps_per_epoch = n_train // batch_size if cfg.task.drop_last else math.ceil(n_train / batch_size)
     need_aux = cfg.loss.name in ("harmonic", "r2g")
     readout_w = get_readout_weight(model)
 
@@ -255,7 +274,6 @@ def run_training_loop(
 
     # CUDAGraph eligibility (Review #2 C6: side-stream warmup + capturable=True + rollback safety).
     cuda_graph: Optional[torch.cuda.CUDAGraph] = None
-    graph_train_acc_buf: Optional[torch.Tensor] = None
     can_graph = (
         cfg.train.execution_mode == "cudagraph"
         and device.type == "cuda"
@@ -266,6 +284,7 @@ def run_training_loop(
         and not cfg.optimizer.use_grokfast_ema
         and not cfg.optimizer.use_orthograd_interface
         and cfg.optimizer.warmup_steps == 0
+        and not cfg.train.resume_from  # graph warmup would reset restored optimizer state
     )
     if cfg.train.execution_mode == "cudagraph" and not can_graph:
         logger.info("CUDAGraph ineligible for dynamic optimizer/minibatch/warmup config; using gpu_resident")
@@ -276,19 +295,33 @@ def run_training_loop(
     eval_history: list[dict[str, Any]] = []
     mech_history: list[dict[str, Any]] = []
     train_wall_s = 0.0
-    if cfg.train.resume_from and Path(cfg.train.resume_from).exists():
+    stream_state = None
+    collapse_probe_result: Optional[dict[str, float]] = None
+    if cfg.train.resume_from:
         ckpt_p = Path(cfg.train.resume_from)
         meta_p = ckpt_p.with_suffix(".meta.json")
         opt_p = ckpt_p.with_suffix(".opt.pt")
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        prior = ExperimentConfig.from_dict(meta["config"])
+        if (prior.model, prior.task, prior.loss, prior.optimizer, prior.train.seed) != (
+            cfg.model, cfg.task, cfg.loss, cfg.optimizer, cfg.train.seed
+        ):
+            raise ValueError("Resume requires matching model, task, loss, optimizer and seed")
         model.load_state_dict(torch.load(ckpt_p, map_location=device, weights_only=True))
-        if opt_p.exists():
-            comp_opt.load_state_dict(torch.load(opt_p, map_location=device, weights_only=False))
-        if meta_p.exists():
-            meta = json.loads(meta_p.read_text(encoding="utf-8"))
-            start_step = int(meta["step"])
-            eval_history = list(meta.get("eval_history", []))
-            mech_history = list(meta.get("mech_history", []))
-            train_wall_s = float(meta.get("train_wall_s", 0.0))
+        saved = torch.load(opt_p, map_location="cpu", weights_only=True)
+        stream_state = saved.pop("stream_state", None)
+        if stream_state is None:
+            raise ValueError("Legacy checkpoint lacks the random stream required for exact continuation")
+        if stream_state["device"] != device.type or stream_state["mode"] != effective_mode:
+            raise ValueError("Cannot splice measurements across devices or execution modes")
+        comp_opt.load_state_dict(saved)
+        start_step = int(meta["step"])
+        if comp_opt.step_idx != start_step or start_step >= cfg.train.total_budget:
+            raise ValueError("Inconsistent checkpoint step or continuation budget")
+        eval_history = list(meta["eval_history"])
+        mech_history = list(meta["mech_history"])
+        train_wall_s = float(meta["train_wall_s"])
+        collapse_probe_result = meta.get("collapse_probe")
         logger.info("Resumed cleanly from %s at step %d", ckpt_p, start_step)
 
     @torch.no_grad()
@@ -342,6 +375,15 @@ def run_training_loop(
     mb_gen.manual_seed(cfg.train.seed + 77_777)
     perm_idx = torch.randperm(n_train, generator=mb_gen, device=mb_gen.device)
     mb_cursor = 0
+    if stream_state is not None:
+        # The seed alone cannot reproduce a shuffled partial epoch or stochastic
+        # regularizer. https://docs.pytorch.org/docs/stable/generated/torch.Generator.html
+        mb_gen.set_state(stream_state["generator"])
+        perm_idx = stream_state["permutation"].to(mb_gen.device)
+        mb_cursor = int(stream_state["cursor"])
+        torch.set_rng_state(stream_state["cpu_rng"])
+        if device.type == "cuda":
+            torch.cuda.set_rng_state(stream_state["cuda_rng"], device)
 
     def _next_batch() -> tuple[torch.Tensor, torch.Tensor]:
         nonlocal perm_idx, mb_cursor
@@ -395,7 +437,6 @@ def run_training_loop(
                 comp_opt.zero_grad()
                 lg = model(dataset.train_inputs)
                 loss = compute_loss(lg, dataset.train_targets, cfg.loss)
-                graph_train_acc_buf = (lg.argmax(dim=-1) == dataset.train_targets).float().mean()
                 loss.backward()
                 comp_opt.step()
 
@@ -426,12 +467,7 @@ def run_training_loop(
     memorized = any(r["train_acc"] >= 0.99 for r in eval_history)
     first_99_seen = any(r["test_acc"] >= 0.99 and r["step"] <= cfg.train.search_budget for r in eval_history)
     early_stop_target = compute_next_verified_target(eval_history, cfg.train.search_budget, cfg.train.stability_horizon)
-    collapse_probe_result: Optional[dict[str, float]] = None
     actual_steps_executed = start_step
-
-    # GPU-side post-memorization train-drop latch (checked cleanly at eval boundaries without
-    # forcing a per-step CPU sync on pure timed runs!).
-    drop_latch = torch.zeros((), dtype=torch.bool, device=device)
 
     model.train()
     if device.type == "cuda":
@@ -448,8 +484,7 @@ def run_training_loop(
 
         if cuda_graph is not None:
             cuda_graph.replay()
-            if memorized and graph_train_acc_buf is not None:
-                drop_latch |= graph_train_acc_buf < cfg.train.train_drop_trigger_acc
+            comp_opt.step_idx += 1
         else:
             bx, by = _next_batch()
             comp_opt.zero_grad()
@@ -475,39 +510,21 @@ def run_training_loop(
             comp_opt.step()
             if effective_mode == "eager_reference":
                 _ = loss.item()
-                pred_lg = (
-                    harmonic_logits(aux.final_hidden.detach(), readout_w.detach(), exponent=cfg.loss.harmonic_exponent)
-                    if (cfg.loss.name == "harmonic" and need_aux and readout_w is not None)
-                    else logits.detach()
-                )
-                _ = (pred_lg.argmax(dim=-1) == by).float().mean().item()
-            elif memorized and is_full_batch:
-                # Zero-sync GPU latch flagging any single-step post-memorization train dip (loss-consistent; Review #5 C3).
-                with torch.no_grad():
-                    pred_lg = (
-                        harmonic_logits(aux.final_hidden.detach(), readout_w.detach(), exponent=cfg.loss.harmonic_exponent)
-                        if (cfg.loss.name == "harmonic" and need_aux and readout_w is not None)
-                        else logits.detach()
-                    )
-                    drop_latch |= (pred_lg.argmax(dim=-1) == by).float().mean() < cfg.train.train_drop_trigger_acc
 
         do_cadence = _should_eval(step, cfg, early_stop_target)
-        # Review #3 M5: after crossing >=99% on full-batch gpu_resident runs, check drop_latch
-        # immediately on each step so short (<50 step) post-grok collapses are never missed
-        # and the float64 linear probe fires right at the collapse trough!
-        immediate_drop = False
-        if not do_cadence and not is_mech_step and first_99_seen and is_full_batch and effective_mode == "gpu_resident":
-            if bool(drop_latch.item()):
-                immediate_drop = True
-
-        if do_cadence or is_mech_step or immediate_drop:
+        if do_cadence or is_mech_step or memorized:
             # Close pure training-step timing chunk ONCE at eval boundary (Review #2 M1).
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             train_wall_s += time.perf_counter() - chunk_t0
 
-            drop_happened = immediate_drop or bool(drop_latch.item())
-            drop_latch.zero_()
+            # At cadence _evaluate already scores this state. Between evaluations
+            # check every update after first observed memorization, even for
+            # minibatches. Never mix pre-update features and post-update weights.
+            drop_happened = (
+                memorized and not do_cadence
+                and _training_accuracy(model, dataset, cfg.loss) < cfg.train.train_drop_trigger_acc
+            )
 
             if do_cadence or drop_happened:
                 rec = _evaluate(step, train_wall_s, trigger_reason="train_drop" if drop_happened else "cadence")
@@ -606,7 +623,7 @@ def run_training_loop(
     final_fourier = compute_fourier_diagnostics(model, dataset, loss_cfg=cfg.loss)
     final_samples = sample_predictions(model, dataset, num_samples=12, loss_cfg=cfg.loss)
     stability = compute_stability_metrics(eval_history, cfg.train.search_budget, cfg.train.stability_horizon)
-    ms_per_step = 1000.0 * train_wall_s / max(actual_steps_executed - start_step, 1)
+    ms_per_step = 1000.0 * train_wall_s / max(actual_steps_executed, 1)
     flops_per_step = estimate_step_flops(cfg.model, dataset.seq_len, dataset.num_classes, batch_size, cfg.optimizer)
     flops_to_grok = (
         flops_per_step * float(stability["t_sustained_99"])
@@ -623,6 +640,8 @@ def run_training_loop(
         "method_label": cfg.method_label,
         "config": cfg.to_dict(),
         "effective_execution_mode": effective_mode,
+        "effective_device": device.type,
+        "monitoring": "full_train_each_update_after_observed_memorization",
         "compile_warmup_s": float(compile_warmup_s),
         "steps_executed": int(actual_steps_executed),
         "steps_per_epoch": float(steps_per_epoch),
@@ -675,6 +694,13 @@ def run_training_loop(
             mech_history,
             stability,
             final_samples,
+            {
+                "device": device.type, "mode": effective_mode,
+                "generator": mb_gen.get_state(), "permutation": perm_idx.cpu(),
+                "cursor": mb_cursor, "cpu_rng": torch.get_rng_state(),
+                "cuda_rng": torch.cuda.get_rng_state(device) if device.type == "cuda" else None,
+            },
+            collapse_probe_result,
         )
         summary["checkpoint_path"] = str(ckpt_path)
 
