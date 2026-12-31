@@ -16,6 +16,34 @@ CONTRASTS = [
     ("Permutation composition", "6e9ed7", "1519bb", "47cda7"),
 ]
 LABELS = ["A · Go-MUON + clip", "B · AngularMuown", "Muon comparison"]
+README_LABELS = (
+    "**Our recipe A** · GO-MUON + row clipping (prior methods)",
+    "**Our recipe B** · AngularMuown (prior optimizer)",
+    "**Prior baseline** · Muon",
+)
+
+
+def method_origin(run_id, optimizer, *, control=False):
+    """Credit the underlying method separately from the role of this archived setting."""
+    # Some Muon baselines have candidate-pool IDs. Use the configured optimizer
+    # for authorship and the stage ID only to distinguish Che's two roles.
+    if optimizer == "c_muon":
+        return "**Our variant** · Liang et al.’s optimizer + prior methods"
+    if optimizer == "go_muon" and "_candA_" in run_id:
+        return "**Our recipe** · Che’s optimizer + prior methods"
+    if optimizer == "angular_muown":
+        return "**Our recipe** · Hübler et al.’s optimizer + prior methods"
+    # Require explicit credit before adding another method to the public tables.
+    author = {
+        "adamw": "Loshchilov and Hutter",
+        "go_muon": "Che",
+        "grokfast_ema": "Lee et al.",
+        "lion": "Chen et al.",
+        "muon": "Jordan et al.",
+        "orthograd_adamw": "Prieto et al.",
+        "soap": "Vyas et al.",
+    }[optimizer]
+    return f"**Our control** · prior optimizer by {author}" if control else f"**Prior baseline** · {author}"
 
 
 def fmt(x):
@@ -52,6 +80,38 @@ class Tables:
             raise ValueError("Repeated seed in selected contrast")
         return [self.rows[i] for i in g["ids"]]
 
+    def addition_summary(self, measurements):
+        """Compare medians for the two complete addition screens, including follow-up."""
+        lines = ["| Addition · training share | Median (lower is better) | Our recipe A | Our recipe B | Muon (prior baseline) |",
+                 "|---|---|---:|---:|---:|"]
+        horizons = set()
+        for task, *keys in CONTRASTS[:2]:
+            groups = [self.get(k) for k in keys]
+            if any([r["seed"] for r in group] != [101, 102, 103] for group in groups):
+                raise ValueError(f"Incomplete screening triplet for {task}")
+            if any(measurements[r["id"]]["verified_seconds"] is None for group in groups for r in group):
+                raise ValueError(f"Unverified result in the complete comparison for {task}")
+            horizons.update(r["horizon"] for group in groups for r in group)
+            # Compare the medians across matched seeds using the same baseline as headline().
+            updates = [median(r["sustained"] for r in group) for group in groups]
+            start = [median(r["wall"] for r in group) for group in groups]
+            end = [median(measurements[r["id"]]["verified_seconds"] for r in group) for group in groups]
+            for metric, values in (("Updates to sustained 99%", updates),
+                                   ("Seconds to that update", start),
+                                   ("Seconds through verification", end)):
+                cells = []
+                for i, value in enumerate(values):
+                    shown = fmt(value) if values is updates else f"{value:.2f}"
+                    if values is updates and i < 2:
+                        difference = value / updates[2] - 1
+                        if difference:
+                            shown += f" ({abs(difference):.0%} {'fewer' if difference < 0 else 'more'})"
+                    cells.append(f"**{shown}**" if value == min(values) else shown)
+                lines.append(f"| {task.replace('addition ', '')} | {metric} | " + " | ".join(cells) + " |")
+        horizon, = horizons
+        lines += ["", f"Verification required at least 99% accuracy at every check for another **{horizon:,} updates**."]
+        return "\n".join(lines)
+
     def headline(self):
         lines = ["| Task | Configuration | Sustained steps by seed | Median steps | Median seconds | Runs with collapse |",
                  "|---|---|---|---:|---:|---:|"]
@@ -62,12 +122,12 @@ class Tables:
                   "|---|---|---:|---:|---:|---:|"]
         for task,*keys in CONTRASTS:
             a,b,control = [self.get(k) for k in keys]
-            for label,cells in zip(LABELS,(a,b,control)):
+            for label,credit,cells in zip(LABELS,README_LABELS,(a,b,control),strict=True):
                 ts = [r["sustained"] for r in cells]
                 ws = [r["wall"] for r in cells]
                 mt = fmt(median(ts)) if None not in ts else "unresolved"
                 mw = f"{median(ws):.2f}" if None not in ws else "unresolved"
-                lines.append(f"| {task} | {label} | {' / '.join(map(fmt,ts))} | {mt} | {mw} | {sum(r['collapse']>0 for r in cells)}/{len(cells)} |")
+                lines.append(f"| {task} | {credit} | {' / '.join(map(fmt,ts))} | {mt} | {mw} | {sum(r['collapse']>0 for r in cells)}/{len(cells)} |")
                 if cells is not control:
                     checks.append(f"| {task} | {label} | {paired(cells,control)} |")
         checks.extend(["", "## Trace each comparison", ""])
@@ -86,7 +146,7 @@ class Tables:
                 f"All {s['early']} early stops have a qualifying window. None of the archived runs used confirmation seeds. "
                 "The archive supports screening comparisons. It cannot establish a state-of-the-art result.")
 
-    def grouped(self, subset=None, linked=False):
+    def grouped(self, subset=None, linked=False, credit=False):
         wanted = {r["run_id"] for r in subset} if subset is not None else set(self.rows)
         lines = ["| Task · train share · track | Setting | Seeds | Sustained steps | Budget + window | Restricted mean | Median seconds¹ | DNF | Runs with collapse |",
                  "|---|---|---|---|---:|---:|---:|---:|---:|"]
@@ -101,7 +161,8 @@ class Tables:
             wall = "—" if any(x["wall"] is None for x in rows) else f"{median(x['wall'] for x in rows):.2f}"
             dup = len({v["seed"] for v in rows}) != len(rows)
             avg = "repeat" if dup else f"{mean(x['restricted'] for x in rows):,.1f}"
-            lines.append(f"| {r['task']} · {r['fraction']:.0%} · {r['track']} | {caption(r['method'])} | {' / '.join(vals)} | "
+            origin = method_origin(r["id"], r["optimizer"]) + " · " if credit else ""
+            lines.append(f"| {r['task']} · {r['fraction']:.0%} · {r['track']} | {origin}{caption(r['method'])} | {' / '.join(vals)} | "
                          f"{' / '.join(fmt(x['sustained']) for x in rows)} | {r['search']:,} + {r['horizon']:,} | {avg} | {wall} | "
                          f"{sum(x['sustained'] is None for x in rows)} | {sum(x['collapse']>0 for x in rows)} |")
         lines.extend(["","¹ Seconds to the qualifying start are summarized only for groups in which every run qualified. DNF means no recorded sustained crossing within budget. Restricted means count such runs at the search deadline. Repeated settings on one seed do not give independent samples."])
