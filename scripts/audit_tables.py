@@ -4,6 +4,7 @@ from statistics import median, mean
 from scipy.stats import binomtest
 
 from audit_archive import OUT, ROOT, REVIEW
+from fastgrok.labels import caption
 
 # Frozen configuration fingerprints from the comparison highlighted at revision 6e787db.
 # Select a single configuration per cell. Do not select its best seed after observing outcomes.
@@ -21,11 +22,6 @@ def fmt(x):
     return "DNF" if x is None else f"{x:,}"
 
 
-def caption(name):
-    """Treat old method labels as historical identifiers rather than parity claims."""
-    return name.replace("Unscaled C-Muon", "C-Muon (mask rescaled, decay unscaled)").replace("exact fp64-CE", "CE on float64-cast logits").replace("verbatim cliptogrok","Clip to Grok adaptation").replace("Hampton", "three-matrix").replace("Fastest Single Baseline", "Selected baseline")
-
-
 def paired(a,b):
     """Exact sign check on non-ties. Conditional on post-selection, descriptive only."""
     if [(r["seed"],r["search"],r["horizon"],r["task"],r["fraction"],r["batch"]) for r in a] != [
@@ -35,7 +31,7 @@ def paired(a,b):
     wins = sum(d>0 for d in delta)
     n = sum(d!=0 for d in delta)
     if not n:
-        return "all tied"
+        return "all tied | 0.0 | — | —"
     test = binomtest(wins,n)
     ci = test.proportion_ci(method="exact")
     return f"{wins}/{n} | {mean(delta):+,.1f} | {ci.low:.3f}–{ci.high:.3f} | {test.pvalue:.3f}"
