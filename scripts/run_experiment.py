@@ -1,8 +1,8 @@
-"""CLI wrapper to run a single ExperimentConfig JSON file or quick preset.
+"""CLI wrapper to run a single ExperimentConfig JSON file.
 
 Global context:
     Allows reproducible command-line invocation (`uv run python scripts/run_experiment.py --config ...`)
-    for any individual run in `reports/runs.md` or custom reproduction by users cloning the repo.
+    with the current training code. See docs/reproduction.md for historical differences.
 """
 
 from __future__ import annotations

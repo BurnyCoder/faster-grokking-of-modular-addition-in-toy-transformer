@@ -1,20 +1,20 @@
-"""Stability-aware grokking metrics, orbit-safe Fourier diagnostics, and collapse probes.
+"""Observed stability windows, two-dimensional Fourier diagnostics and linear probes.
 
 Global context:
-    Implements all standardized evaluation metrics from `reports/standardized-methods-review.md`
-    and Adversarial Review #1:
+    Implements selected metrics from `reports/preregistration.md` §4:
       - No-truncation sustained grokking (`T_sustained_99`, `T_sustained_95`) requiring
         `t <= search_budget` and every eval in `[t, t + H_min]` above threshold.
       - Explicit DNF separation (`dnf_tr` vs `dnf_te`), post-crossing min accuracy,
-        collapse count (`<95%` after crossing `99%`), and RMST over `search_budget`.
-      - Orbit-average-safe Fourier diagnostics (Janati et al., 2026, arXiv:2608.07436 §5/App. L;
+        count of evaluations below 95% after crossing 99%, and capped time per run.
+        Computing a restricted mean requires aggregation across runs.
+      - Fourier diagnostics (Janati et al., 2026, arXiv:2608.07436 §5/App. L;
         Wang, 2026, arXiv:2607.20512 §4): task-aligned `(k, k)` addition-family non-constant
         power share, adaptive `K_95`, multi-prefix restricted/excluded loss (`K in {5, 10, 20}`),
         and explicitly disambiguated IPR concentration (`sum q_i^2`) vs. effective mode count
         (`N_eff = 1 / sum q_i^2`).
       - Weight & update geometry: RMS weight norm, max spectral norm, effective singular rank,
         radial NLM cosine alignment `cos(G, W)`, and float32 stock-CE zero-sum error `|1^T g|`.
-      - Training-only float64 linear probe (Janati et al. §4.2) for collapsed checkpoints.
+      - Local training-only float64 linear probe for selected drops in accuracy.
 """
 
 from __future__ import annotations
@@ -53,6 +53,8 @@ def compute_stability_metrics(
     eval_history: list[dict[str, Any]],
     search_budget: int,
     stability_horizon: int,
+    *,
+    first_train_99_step: Optional[int] = None,
 ) -> dict[str, Any]:
     """Compute first-crossing, no-truncation sustained grokking, collapse, and DNF metrics.
 
@@ -108,6 +110,12 @@ def compute_stability_metrics(
     max_step = steps[-1]
 
     t_train_99 = next((s for s, a in zip(steps, tr_accs) if a >= 0.99), None)
+    # New runs have an independent training monitor. Historical runs must use
+    # only the observed joint evaluations, with no interpolation between them.
+    if first_train_99_step is not None:
+        if not 0 <= first_train_99_step <= max_step or (t_train_99 is not None and first_train_99_step > t_train_99):
+            raise ValueError("Training monitor crossing conflicts with the evaluation history")
+        t_train_99 = first_train_99_step
     t_first_95 = next((s for s, a in zip(steps, te_accs) if a >= 0.95 and s <= search_budget), None)
     t_first_99 = next((s for s, a in zip(steps, te_accs) if a >= 0.99 and s <= search_budget), None)
     w_first_99 = next((w for s, a, w in zip(steps, te_accs, walls) if a >= 0.99 and s <= search_budget), None)
@@ -219,18 +227,18 @@ def compute_fourier_diagnostics(
     prefix_ks: tuple[int, ...] = (5, 10, 20),
     loss_cfg: Optional[LossConfig] = None,
 ) -> dict[str, Any]:
-    """Compute orbit-average-safe 2D DFT progress measures on modular addition/subtraction.
+    """Compute 2D Fourier progress measures on modular addition, subtraction and a control.
 
     Local explanation:
         Evaluates model logits on the full `p x p` grid, takes the 2D FFT over `(a, b)`,
         measures task-aligned non-constant diagonal `(k, k)` (or `(k, -k)` for sub) power
         share over total non-DC power, computes adaptive `K_95` (minimum descending-power
-        conjugate-pair prefix hitting >=95% held-out accuracy), evaluates Nanda restricted
+        conjugate-pair prefix hitting >=95% held-out accuracy), evaluates adaptations of Nanda et al. restricted
         and excluded losses at `K in {5, 10, 20}`, and computes embedding Fourier Gini,
         IPR_conc, and N_eff.
     Global context:
-        Explicitly fixes both the orbit-average memorizer trap (Janati et al., 2026,
-        arXiv:2608.07436 App. K-L) and the distributed-spectrum Muon pitfall (Review #1 C4).
+        Power in the aligned family is descriptive. Masked memorization can
+        also contribute power. See https://arxiv.org/html/2608.07436v2.
     """
     if dataset.task_name not in ("mod_add_nanda", "mod_sub_nanda", "mod_add_power", "random_label_nanda"):
         return {"applicable": False}
@@ -255,13 +263,15 @@ def compute_fourier_diagnostics(
     # 2D DFT along (a, b) axes on raw logits AND softmax-invariant class-centered logits (Review #4 C3).
     fft2 = torch.fft.fft2(logits_grid, dim=(0, 1))
     power2d = (fft2.real.square() + fft2.imag.square()).sum(dim=-1)  # (p, p)
-    total_non_dc = float(power2d.sum().item() - power2d[0, 0].item())
+    # Omit DC before reduction. Subtracting it afterward can lose all the
+    # nonconstant power. https://docs.pytorch.org/docs/stable/notes/numerical_accuracy.html
+    total_non_dc = float(power2d.reshape(-1)[1:].sum().item())
 
     logits_mean = logits_grid.mean(dim=-1, keepdim=True)
     logits_centered = logits_grid - logits_mean
     fft2_c = torch.fft.fft2(logits_centered, dim=(0, 1))
     power2d_c = (fft2_c.real.square() + fft2_c.imag.square()).sum(dim=-1)
-    total_non_dc_c = float(power2d_c.sum().item() - power2d_c[0, 0].item())
+    total_non_dc_c = float(power2d_c.reshape(-1)[1:].sum().item())
     common_mode_power_share = float(max(total_non_dc - total_non_dc_c, 0.0) / max(total_non_dc, 1e-30))
 
     # Task-aligned frequency family: (k, k) for addition, (k, p - k) for subtraction.
@@ -376,8 +386,8 @@ def compute_fourier_diagnostics(
 
 
 @torch.no_grad()
-def compute_geometry_diagnostics(model: nn.Module) -> dict[str, float]:
-    """Compute weight RMS norm, max spectral norm, effective rank, and radial NLM cos(G,W)."""
+def compute_geometry_diagnostics(model: nn.Module, *, include_gradient: bool = True) -> dict[str, float | None]:
+    """Only request cos(G,W) before the optimizer changes the weights or gradients."""
     sq_sum = 0.0
     n_params = 0
     max_spec = 0.0
@@ -398,20 +408,21 @@ def compute_geometry_diagnostics(model: nn.Module) -> dict[str, float]:
             s_prob = s / s.sum().clamp(min=1e-12)
             ent = -float((s_prob * s_prob.clamp(min=1e-12).log()).sum().item())
             eff_ranks.append(math.exp(ent))
-        if p.grad is not None:
+        if include_gradient and p.grad is not None:
             g = p.grad.detach().to(torch.float32)
             dot_gw += float((g * w).sum().item())
             g_sq += float(g.square().sum().item())
             w_sq_for_grad += w_sq
 
     rms_norm = math.sqrt(sq_sum / max(n_params, 1))
-    nlm_cos = dot_gw / (math.sqrt(max(g_sq, 1e-30)) * math.sqrt(max(w_sq_for_grad, 1e-30))) if g_sq > 0 else 0.0
+    # Zero gradient or weight norm leaves the angle undefined.
+    nlm_cos = dot_gw / (math.sqrt(g_sq) * math.sqrt(w_sq_for_grad)) if g_sq > 0 and w_sq_for_grad > 0 else None
     return {
         "rms_weight_norm": float(rms_norm),
         "frobenius_norm": float(math.sqrt(sq_sum)),
         "max_spectral_norm": float(max_spec),
         "mean_effective_rank": float(np.mean(eff_ranks)) if eff_ranks else 0.0,
-        "nlm_grad_weight_cos": float(nlm_cos),
+        "nlm_grad_weight_cos": nlm_cos,
     }
 
 
@@ -428,14 +439,14 @@ def compute_ce_zero_sum_error(logits: torch.Tensor, targets: torch.Tensor) -> di
     g32 = torch.autograd.grad(loss32, z32)[0]
     g_acc = torch.autograd.grad(accurate_cross_entropy(z32, targets), z32)[0]
     row_sum_err = float(g32.sum(dim=-1).abs().max().item()) * float(logits.shape[0])
-    # Exact float64 cancellation-resistant reference (Review #2 M3: avoids stock fp64 collapse > 36.7).
+    # A higher-precision cancellation-resistant reference still has finite precision.
     z64 = logits.detach().to(torch.float64).requires_grad_(True)
     loss64 = float64_cross_entropy(z64, targets)
     g64 = torch.autograd.grad(loss64, z64)[0]
     rel_err = float((g32.to(torch.float64) - g64).norm().item() / g64.norm().clamp(min=1e-30).item())
-    # Fraction of examples where float32 stock CE underflows to exact 0.0 while true loss > 0.
+    # Rounding can yield zero stock CE while the float64 reference remains positive.
     per32 = F.cross_entropy(logits.detach().to(torch.float32), targets, reduction="none")
-    B_c, C_c = logits.shape
+    C_c = logits.shape[1]
     t_col = targets.unsqueeze(-1)
     idx = torch.arange(C_c - 1, device=logits.device).unsqueeze(0)
     other_idx = idx + (idx >= t_col).to(torch.long)
@@ -460,9 +471,10 @@ def fit_float64_linear_probe(
     """Fit a training-only float64 linear decoder on frozen penultimate features.
 
     Global context:
-        Implements Janati et al. (2026, arXiv:2608.07436 §4.2): distinguishes genuine
-        internal representation collapse from representation-readout interface collapse
-        by training a fresh bias-free linear readout strictly on training activations.
+        This local decoder uses a scalar normalization, fixed L2 penalty and
+        PyTorch LBFGS. Janati et al. use SVD preconditioning, validation-based
+        selection and L-BFGS-B (https://arxiv.org/html/2608.07436v2). Decodability
+        alone does not localize the cause of an accuracy drop.
     """
     was_train = model.training
     model.eval()
@@ -514,7 +526,7 @@ def estimate_step_flops(
 
     Local explanation:
         Counts ~6 * N_params_active * tokens for dense matmuls (2*fwd + 4*bwd) plus
-        exact matmul cost of Polar Express / NS iterations (`6 * steps * m * n * min(m, n)`)
+        a proxy for Polar Express / NS iterations (`6 * steps * m * n * min(m, n)`)
         and amortized `1/K` Kronecker covariance + `eigh` cost for Go-MUON.
     """
     d = model_cfg.d_model
