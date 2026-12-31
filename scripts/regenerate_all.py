@@ -308,7 +308,7 @@ def build_side_by_side_samples_markdown(records: list[dict[str, Any]], limit: in
     if not (cand_b and cand_a and base and ctrl):
         return build_sample_outputs_markdown(cand_a or records[0], limit=limit)
     lines = [
-        "| Input Prompt | Ground Truth | Locked Cand B (`AngularMuown`, 460 steps) | Locked Cand A (`Go-MUON+Clip`, 1,200 steps) | Baseline (`SOAP wd=3`, 1,200 steps) | Control (`Random-Label`) |",
+        "| Input Prompt | Ground Truth | Cand B **[Ours]** (`AngularMuown+PE5`, 460 steps) | Cand A **[Ours]** (`Go-MUON+PE5+Clip`, 1,200 steps) | Baseline **[Prior: SOAP, Vyas 2024]** (1,200 steps) | Control (`Random-Label`) |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",
     ]
     for i in range(min(limit, len(cand_b["sample_predictions"]))):
@@ -716,19 +716,77 @@ def _stage3_group_stats(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _stage3_origin_badge(label: str, role: str) -> str:
+    """Return explicit Ours vs Prior-Work provenance badge for every Stage 3 group."""
+    if role == "Candidate B":
+        return "**Ours** (`Cand B`: AngularMuown+PE5+log1p)"
+    if role == "Candidate A":
+        return "**Ours** (`Cand A`: Go-MUON+PE5+Clip+log1p)"
+    if role == "CandA Alt":
+        return "**Ours** (`Cand A` no-clip alt: Go-MUON+PE5)"
+    if role == "CandB Pool":
+        if "C-Muon" in label:
+            return "**Ours** (`Cand B` pool: Unscaled C-Muon+PE5)"
+        return "**Ours** (`Cand B` pool: AngularMuown+PE5)"
+    if role == "Control":
+        return "Control (Prior: Muon parity)"
+    if "SOAP" in label:
+        return "Prior (`Vyas 2024`)"
+    if "Muon" in label:
+        return "Prior (`Jordan 2024 / Janati 2026`)"
+    if "AdamW + RowClip" in label:
+        return "Prior (`AdamW + Volchkov & Rivlin 2026`)"
+    if "AdamW" in label:
+        return "Prior (`Loshchilov 2019 / Nanda 2023`)"
+    return f"Prior (`{role}`)"
+
+
+def _stage4_origin_badge(r: dict[str, Any]) -> str:
+    """Return explicit Ours vs Prior-Work provenance badge for a Stage 4 record."""
+    lbl = r["method_label"]
+    opt = r["config"]["optimizer"]["name"]
+    clip = r["config"]["optimizer"]["row_clip_max_norm"]
+    if lbl.startswith("CandA:") or (opt == "go_muon" and clip is not None):
+        return "**Ours** (`Cand A`: Go-MUON+PE5+Clip)"
+    if lbl.startswith("CandB:") or opt == "angular_muown":
+        return "**Ours** (`Cand B`: AngularMuown+PE5)"
+    if lbl.startswith("CandB-RunnerUp:") or opt == "c_muon":
+        return "**Ours** (`Cand B` #2: Unscaled C-Muon+PE5)"
+    if opt == "go_muon":
+        return "Prior (`Che 2026` + PE5 no-clip)"
+    if opt == "muon":
+        return "Prior (`Jordan 2024 / Janati 2026`)"
+    if opt == "soap":
+        return "Prior (`Vyas 2024`)"
+    if opt == "lion" and clip is not None:
+        return "Prior (`Volchkov & Rivlin 2026`)"
+    if opt == "lion":
+        return "Prior (`Chen 2023`)"
+    if opt == "adamw" and clip is not None:
+        return "Prior (`AdamW + Volchkov & Rivlin 2026`)"
+    if opt == "adamw":
+        return "Prior (`Power 2022 / Loshchilov 2019`)"
+    if opt == "grokfast_ema":
+        return "Prior (`Lee 2024`)"
+    if opt in ("orthograd_adamw", "orthograd_sgd"):
+        return "Prior (`Prieto 2025`)"
+    return "Control / Prior"
+
+
 def build_stage3_3seed_table(records: list[dict[str, Any]]) -> str:
     """Build auto-generated 3-seed {101, 102, 103} deterministic selection-gate Markdown table."""
     stats = _stage3_group_stats(records)
     if not stats:
         return ""
     lines = [
-        "| Rank | Method (`log1p`-CE unless noted; Nanda 1L `p=113` 30%, `10k+5k`) | Role | `s101 / s102 / s103` `T_s99` | Median `T_s99` | Mean `T_s99` | Median `W_s99` | Collapsed Seeds | Median `N_eff` / `cfam` |",
-        "| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Rank | Origin | Method (`log1p`-CE unless noted; Nanda 1L `p=113` 30%, `10k+5k`) | `s101 / s102 / s103` `T_s99` | Median `T_s99` | Mean `T_s99` | Median `W_s99` | Collapsed Seeds | Median `N_eff` / `cfam` |",
+        "| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for rank, d in enumerate(stats, 1):
         per_seed = " / ".join(f"{t:,}" if t is not None else "DNF" for t in d["t99s"])
+        origin = _stage3_origin_badge(d["label"], d["role"])
         lines.append(
-            f"| {rank} | {d['label']} | `{d['role']}` | `{per_seed}` | **{d['med_t_str']}** | {d['mean_t_str']} | **{d['med_w_str']}** | `{d['col_seeds']}/3` | `{d['med_neff']:.1f}` / `{d['med_cfam']:.1f}%` |"
+            f"| {rank} | {origin} | {d['label']} | `{per_seed}` | **{d['med_t_str']}** | {d['mean_t_str']} | **{d['med_w_str']}** | `{d['col_seeds']}/3` | `{d['med_neff']:.1f}` / `{d['med_cfam']:.1f}%` |"
         )
     return "\n".join(lines)
 
@@ -761,16 +819,16 @@ def build_stage3_summary_markdown(records: list[dict[str, Any]]) -> str:
     zero_col_total = sum(sum(1 for c in d["cols"] if c == 0) for d in non_adam_groups)
     total_non_adam = sum(len(d["cols"]) for d in non_adam_groups)
     lines = [
-        f"- **Locked Candidate B Champion (`{cand_b['label']}`):** Selected deterministically per preregistration §5 across `{{101, 102, 103}}` with median **`T_s99 = {cand_b['med_t_str']}` steps** (`{', '.join(str(t) for t in cand_b['t99s'])}`, mean `{cand_b['mean_t_str']}`, `T_f99 == T_s99` on all 3 seeds!), median **`W_s99 = {cand_b['med_w_str']}`** (`{', '.join(f'{w:.2f}s' for w in cand_b['w99s'])}`), and **`{cand_b['col_seeds']}/3` collapses** — beating the fastest single published baseline (`{muon_fast['label']}`: median `{muon_fast['med_t_str']}` / `{muon_fast['med_w_str']}`, identical `lr=0.10, wd=0.50, aux_wd=1.0`!) by **`{muon_fast['med_t']/cand_b['med_t']:.2f}×` in steps (`-{100*(1-cand_b['med_t']/muon_fast['med_t']):.1f}%`) and `{muon_fast['med_w']/cand_b['med_w']:.2f}×` in wall-clock**, beating Goldilocks `SOAP (wd=3.0)` (`{soap['med_t_str']}` / `{soap['med_w_str']}`) by **`{soap['med_t']/cand_b['med_t']:.2f}×` / `{soap['med_w']/cand_b['med_w']:.2f}×`**, and beating stable `AdamW + RowClip (wd=2.0)` (`{aw_clip_w2['med_t_str']}` / `{aw_clip_w2['med_w_str']}`) by **`{aw_clip_w2['med_t']/cand_b['med_t']:.2f}×` / `{aw_clip_w2['med_w']/cand_b['med_w']:.2f}×`**!",
-        f"- **Candidate B Runner-Up (`{cmuon_best['label']}`):** Median **`T_s99 = {cmuon_best['med_t_str']}` steps** (`{', '.join(str(t) for t in cmuon_best['t99s'])}`), median **`W_s99 = {cmuon_best['med_w_str']}`**, **`{cmuon_best['col_seeds']}/3` collapses** — beating effective-LR-matched `Muon PE5 (lr=0.10, wd=0.50)` (`{muon_fast['med_t_str']}`) by **`{muon_fast['med_t']/cmuon_best['med_t']:.2f}×`**, while trailing Locked Candidate B (`AngularMuown`) on both median (`{cand_b['med_t_str']}` vs. `{cmuon_best['med_t_str']}`) and mean (`{cand_b['mean_t_str']}` vs. `{cmuon_best['mean_t_str']}`).",
-        f"- **Locked Candidate A (`{cand_a['label']}`):** Median **`T_s99 = {cand_a['med_t_str']}` steps** (`{', '.join(str(t) for t in cand_a['t99s'])}`), median **`W_s99 = {cand_a['med_w_str']}`**, **`{cand_a['col_seeds']}/3` collapses** — slightly ahead of no-clip `Go-MUON (lr=0.04, wd=0.20)` on 3-seed median (`{cand_a['med_t_str']}` vs. `{cand_a_alt['med_t_str']}`, flagged for Stage 5 $H_6$ 5-seed ablation), and honestly trailing fastest `Muon PE5` (`{muon_fast['med_t_str']}`), `SOAP` (`{soap['med_t_str']}`), and Locked Candidate B (`{cand_b['med_t_str']}`).",
-        f"- **Fair Interior `AdamW` & `fp64`-CE Parity (`Review #5 C4` & §4):** `AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0)` cured paired no-clip `AdamW (wd=2.0)` (`{aw_w2['col_seeds']}/3` collapsed seeds, median `{aw_w2['med_t_str']}`) down to **`{aw_clip_w2['col_seeds']}/3` collapses** and median **`{aw_clip_w2['med_t_str']}` steps (`{aw_clip_w2['med_w_str']}`)**. All **`{zero_col_total}/{total_non_adam}`** runs across the `{len(non_adam_groups)}` spectral & SOAP 3-seed groups had `0` collapses. On `Muon PE5 (lr=0.04)`, `log1p`-CE matched exact `fp64`-CE identically on 3-seed median (`{p_l1['med_t_str']}` vs. `{p_64['med_t_str']}`, `0/3` collapses each).",
-        f"- **Mechanistic Fourier Sparsity (`H_4`, measured at end of verified `+5k` horizon `T_s99 + H_min`):** Unlike `Muon PE5 (lr=0.10)` (median `N_eff = {muon_fast['med_neff']:.1f}`, range `{min(r['final_fourier']['family_n_eff'] for r in muon_fast['runs']):.1f}–{max(r['final_fourier']['family_n_eff'] for r in muon_fast['runs']):.1f}`) and `Go-MUON` (`N_eff = {cand_a['med_neff']:.1f}`, `cmode = {ca_cm:.2f}%`), **`AngularMuown`** converged to ultra-pure 2–3 mode circuits (median **`N_eff = {cand_b['med_neff']:.2f}`**, **`cfam = {cand_b['med_cfam']:.2f}%`**, **`cmode = {cb_cm:.3f}%`**) and `Unscaled C-Muon` formed sparse circuits (`N_eff = {cmuon_best['med_neff']:.1f}`, `cfam = {cmuon_best['med_cfam']:.1f}%`, benign `cmode = {cm_cm:.2f}%`).",
+        f"- **Locked Candidate B Champion `[Ours]` (`{cand_b['label']}`, uniting [Hübler 2026](https://arxiv.org/abs/2606.23637) + [Polar Express](https://arxiv.org/abs/2505.16932) + [`log1p`-CE](https://arxiv.org/abs/2610.31642)):** Selected deterministically per preregistration §5 across `{{101, 102, 103}}` with median **`T_s99 = {cand_b['med_t_str']}` steps** (`{', '.join(str(t) for t in cand_b['t99s'])}`, mean `{cand_b['mean_t_str']}`, `T_f99 == T_s99` on all 3 seeds!), median **`W_s99 = {cand_b['med_w_str']}`** (`{', '.join(f'{w:.2f}s' for w in cand_b['w99s'])}`), and **`{cand_b['col_seeds']}/3` collapses** — beating the fastest single published baseline (`Muon PE5 lr=0.10, wd=0.50` `[Prior: Jordan 2024 / Janati 2026]`: median `{muon_fast['med_t_str']}` / `{muon_fast['med_w_str']}`, identical `lr=0.10, wd=0.50, aux_wd=1.0`!) by **`{muon_fast['med_t']/cand_b['med_t']:.2f}×` in steps (`-{100*(1-cand_b['med_t']/muon_fast['med_t']):.1f}%`) and `{muon_fast['med_w']/cand_b['med_w']:.2f}×` in wall-clock**, beating Goldilocks `SOAP (wd=3.0)` `[Prior: Vyas 2024]` (`{soap['med_t_str']}` / `{soap['med_w_str']}`) by **`{soap['med_t']/cand_b['med_t']:.2f}×` / `{soap['med_w']/cand_b['med_w']:.2f}×`**, and beating stable `AdamW + RowClip (wd=2.0)` `[Prior: AdamW + Volchkov & Rivlin 2026]` (`{aw_clip_w2['med_t_str']}` / `{aw_clip_w2['med_w_str']}`) by **`{aw_clip_w2['med_t']/cand_b['med_t']:.2f}×` / `{aw_clip_w2['med_w']/cand_b['med_w']:.2f}×`**!",
+        f"- **Candidate B Runner-Up `[Ours]` (`Unscaled C-Muon PE5 lr=0.06, wd=0.50`, unscaled-WD adaptation of [Liang 2024](https://arxiv.org/abs/2411.16085) + Polar Express + `log1p`-CE):** Median **`T_s99 = {cmuon_best['med_t_str']}` steps** (`{', '.join(str(t) for t in cmuon_best['t99s'])}`), median **`W_s99 = {cmuon_best['med_w_str']}`**, **`{cmuon_best['col_seeds']}/3` collapses** — beating effective-LR-matched `Muon PE5` `[Prior: Jordan 2024 / Janati 2026]` (`{muon_fast['med_t_str']}`) by **`{muon_fast['med_t']/cmuon_best['med_t']:.2f}×`**, while trailing Locked Candidate B `[Ours]` (`AngularMuown`) on both median (`{cand_b['med_t_str']}` vs. `{cmuon_best['med_t_str']}`) and mean (`{cand_b['mean_t_str']}` vs. `{cmuon_best['mean_t_str']}`).",
+        f"- **Locked Candidate A `[Ours]` (`Go-MUON PE5 + RowClip c=4.0 + log1p-CE`, uniting [Che 2026](https://arxiv.org/abs/2608.09763) + Polar Express + RowClip):** Median **`T_s99 = {cand_a['med_t_str']}` steps** (`{', '.join(str(t) for t in cand_a['t99s'])}`), median **`W_s99 = {cand_a['med_w_str']}`**, **`{cand_a['col_seeds']}/3` collapses** — slightly ahead of no-clip `Go-MUON PE5` (`{cand_a['med_t_str']}` vs. `{cand_a_alt['med_t_str']}`, flagged for Stage 5 $H_6$ 5-seed ablation), and honestly trailing `Muon PE5` `[Prior]` (`{muon_fast['med_t_str']}`), `SOAP` `[Prior]` (`{soap['med_t_str']}`), and Locked Candidate B `[Ours]` (`{cand_b['med_t_str']}`).",
+        f"- **Fair Interior `AdamW` `[Prior]` & `fp64`-CE Parity `[Control]` (`Review #5 C4` & §4):** `AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0)` `[Prior: AdamW + Volchkov & Rivlin 2026]` cured paired no-clip `AdamW (wd=2.0)` `[Prior: Loshchilov 2019 / Nanda 2023]` (`{aw_w2['col_seeds']}/3` collapsed seeds, median `{aw_w2['med_t_str']}`) down to **`{aw_clip_w2['col_seeds']}/3` collapses** and median **`{aw_clip_w2['med_t_str']}` steps (`{aw_clip_w2['med_w_str']}`)**. All **`{zero_col_total}/{total_non_adam}`** runs across the `{len(non_adam_groups)}` spectral & `SOAP` 3-seed groups had `0` collapses. On `Muon PE5` `[Prior]`, `log1p`-CE matched exact `fp64`-CE `[Control]` identically on 3-seed median (`{p_l1['med_t_str']}` vs. `{p_64['med_t_str']}`, `0/3` collapses each).",
+        f"- **Mechanistic Fourier Sparsity (`H_4`, measured at end of verified `+5k` horizon `T_s99 + H_min`):** Unlike `Muon PE5` `[Prior]` (median `N_eff = {muon_fast['med_neff']:.1f}`, range `{min(r['final_fourier']['family_n_eff'] for r in muon_fast['runs']):.1f}–{max(r['final_fourier']['family_n_eff'] for r in muon_fast['runs']):.1f}`) and `Cand A Go-MUON` `[Ours]` (`N_eff = {cand_a['med_neff']:.1f}`, `cmode = {ca_cm:.2f}%`), **`Cand B AngularMuown` `[Ours]`** converged to ultra-pure 2–3 mode circuits (median **`N_eff = {cand_b['med_neff']:.2f}`**, **`cfam = {cand_b['med_cfam']:.2f}%`**, **`cmode = {cb_cm:.3f}%`**) and `Unscaled C-Muon` `[Ours]` formed sparse circuits (`N_eff = {cmuon_best['med_neff']:.1f}`, `cfam = {cmuon_best['med_cfam']:.1f}%`, benign `cmode = {cm_cm:.2f}%`).",
     ]
     if harm_n2:
         hs = harm_n2["stability"]
         lines.append(
-            f"- **Track 1B (`Review #5 C3` Fixed Euclidean `Harmonic` Eval):** With true Euclidean `argmin` evaluation, `C-Muon + Harmonic (n=2)` hit **`T_tr99 = {hs['t_train_99']}`, `T_f99 = {hs['t_first_99']}`** (fastest first-99% onset across all Track 1A/1B runs, only `{hs['t_first_99'] - hs['t_train_99']}` steps of grokking delay!) with `{hs['collapse_count_after_99']}` late dips (`T_s99 = DNF`); all Track 1B losses (`StableMax`, `Harmonic`, `R2G`) trailed Track 1A `log1p`-CE on verified `T_s99`."
+            f"- **Track 1B Alternative Losses (`Review #5 C3` Fixed Euclidean `Harmonic` Eval):** With true Euclidean `argmin` evaluation, `C-Muon [Ours] + Harmonic (n=2) [Prior: Baek 2025]` hit **`T_tr99 = {hs['t_train_99']}`, `T_f99 = {hs['t_first_99']}`** (fastest first-99% onset across all Track 1A/1B runs, only `{hs['t_first_99'] - hs['t_train_99']}` steps of grokking delay!) with `{hs['collapse_count_after_99']}` late dips (`T_s99 = DNF`); all Track 1B losses (`StableMax [Prior: Prieto 2025]`, `Harmonic [Prior: Baek 2025]`, `R2G [Prior: Tao 2026]`) trailed Track 1A `log1p`-CE on verified `T_s99`."
         )
     if diag_st and diag_lg:
         peak_cm = max(100.0 * m.get("common_mode_power_share", 0.0) for m in diag_st["mech_history"])
@@ -780,7 +838,7 @@ def build_stage3_summary_markdown(records: list[dict[str, Any]]) -> str:
         fin_u = 100.0 * diag_st["final_fourier"]["family_power_share"]
         fin_c = 100.0 * diag_st["final_fourier"]["centered_family_power_share"]
         lines.append(
-            f"- **Exact Paired Common-Mode Softmax Collapse Proof (`Go-MUON Exact SVD lr=0.08 no-clip`, steps `0..10,000`):** Under `stock fp32 CE`, common-mode power surged to **`{peak_cm:.1f}%`** (`stock_ce_rel_grad_err = {min(post_sc):.3f}–{max(post_sc):.3f}`), dropping uncentered `(k,k)` share to **`{fin_u:.1f}%`** while class-centered `(k,k)` share remained **`{fin_c:.1f}%`** (`T_s99 = DNF`, `min = {100*diag_st['stability']['post_cross_min_test_acc']:.2f}%`). Under identical-hyperparameter **`log1p`-CE**, common-mode power stayed **`{lg_fin_cm:.3f}%`** final (**`{lg_max_cm:.3f}%`** max — a **`>{int(peak_cm / max(lg_fin_cm, 1e-4)):,}×` reduction**)."
+            f"- **Exact Paired Common-Mode Softmax Collapse Proof (`Go-MUON Exact SVD` `[Prior: Che 2026]`, `lr=0.08 no-clip`, steps `0..10,000`):** Under `stock fp32 CE` `[Control]`, common-mode power surged to **`{peak_cm:.1f}%`** (`stock_ce_rel_grad_err = {min(post_sc):.3f}–{max(post_sc):.3f}`), dropping uncentered `(k,k)` share to **`{fin_u:.1f}%`** while class-centered `(k,k)` share remained **`{fin_c:.1f}%`** (`T_s99 = DNF`, `min = {100*diag_st['stability']['post_cross_min_test_acc']:.2f}%`). Under identical-hyperparameter **`log1p`-CE** `[Prior: Barron/Janati 2026]`, common-mode power stayed **`{lg_fin_cm:.3f}%`** final (**`{lg_max_cm:.3f}%`** max — a **`>{int(peak_cm / max(lg_fin_cm, 1e-4)):,}×` reduction**)."
         )
     peak_vram_mb = max(r["hardware"]["gpu_vram_peak_mb"] for r in s3)
     max_ram_gb = max(r["hardware"]["proc_ram_gb"] for r in s3)
@@ -966,17 +1024,18 @@ def build_stage4_power50_table(records: list[dict[str, Any]]) -> str:
         cfams = [100.0 * x["final_fourier"].get("centered_family_power_share", 0.0) for x in grp_sorted if x["final_fourier"].get("applicable")]
         neffs = [float(x["final_fourier"].get("family_n_eff", 0.0)) for x in grp_sorted if x["final_fourier"].get("applicable")]
         mech_str = f"`{float(np.median(neffs)):.1f}` / `{float(np.median(cfams)):.1f}%`" if cfams else "—"
+        origin = _stage4_origin_badge(grp_sorted[0])
         sort_key = (med_t, float(tot_cols), med_w)
         row_md = (
-            f"| {label} | `{seeds_str}` ({n}) | `{tf_list}` | `{ts_list}` | "
+            f"| {origin} | {label} | `{seeds_str}` ({n}) | `{tf_list}` | `{ts_list}` | "
             f"{med_t_str} | {med_w_str} | `{col_runs}/{n}` ({tot_cols}) | {mech_str} |"
         )
         summary_rows.append((sort_key, row_md))
 
     summary_rows.sort(key=lambda x: x[0])
     header = [
-        "| Method (`Power 2L p=97, 50% BS=512`, Track 1A `init_norm=None`, `6k+5k`) | Seeds (`n`) | `T_f99` | `T_s99` | Median `T_s99` | Median `W_s99` | Collapses (seeds / steps) | Med `N_eff` / `cfam` |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Origin | Method (`Power 2L p=97, 50% BS=512`, Track 1A `init_norm=None`, `6k+5k`) | Seeds (`n`) | `T_f99` | `T_s99` | Median `T_s99` | Median `W_s99` | Collapses (seeds / steps) | Med `N_eff` / `cfam` |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     # Keep top 16 rows (all sustained winners + representative DNF baselines) so README stays clean & complete.
     return "\n".join(header + [r[1] for r in summary_rows[:16]])
@@ -1017,22 +1076,22 @@ def build_stage4_progress_markdown(records: list[dict[str, Any]]) -> str:
     if best_step is not None:
         st = best_step["stability"]
         spd = (
-            f" (**`{best_muon['stability']['t_sustained_99'] / st['t_sustained_99']:.2f}×`** faster in steps than fastest plain `Muon` at `{best_muon['stability']['t_sustained_99']:,}`)"
+            f" (**`{best_muon['stability']['t_sustained_99'] / st['t_sustained_99']:.2f}×`** faster in steps than fastest plain `Muon` `[Prior: Jordan 2024 / Janati 2026]` at `{best_muon['stability']['t_sustained_99']:,}`)"
             if best_muon is not None
             else ""
         )
         lines.append(
-            f"- **Stage 4 Power 2L (`p=97`, 50% `BS=512`, Track 1A `init_norm=None`) Step Leader:** `{best_step['method_label']}` (`seed={best_step['config']['train']['seed']}`) hit **`T_f99 = {st['t_first_99']:,}` / `T_s99 = {st['t_sustained_99']:,}` steps** (`W_s99 = {st['w_sustained_99']:.2f} s`, `{st['collapse_count_after_99']}` collapses){spd}."
+            f"- **Stage 4 Power 2L (`p=97`, 50% `BS=512`, Track 1A `init_norm=None`) Step Leader `[Ours]`:** `{best_step['method_label']}` (`seed={best_step['config']['train']['seed']}`) hit **`T_f99 = {st['t_first_99']:,}` / `T_s99 = {st['t_sustained_99']:,}` steps** (`W_s99 = {st['w_sustained_99']:.2f} s`, `{st['collapse_count_after_99']}` collapses){spd}."
         )
     if best_wall is not None:
         sw = best_wall["stability"]
         wspd = (
-            f" (**`{best_muon['stability']['w_sustained_99'] / sw['w_sustained_99']:.2f}×`** faster in wall-clock than fastest plain `Muon` at `{best_muon['stability']['w_sustained_99']:.2f} s`)"
+            f" (**`{best_muon['stability']['w_sustained_99'] / sw['w_sustained_99']:.2f}×`** faster in wall-clock than fastest plain `Muon` `[Prior]` at `{best_muon['stability']['w_sustained_99']:.2f} s`)"
             if best_muon is not None
             else ""
         )
         lines.append(
-            f"- **Stage 4 Power 2L Wall-Clock Leader:** `{best_wall['method_label']}` (`seed={best_wall['config']['train']['seed']}`) hit **`T_s99 = {sw['t_sustained_99']:,}` steps** in **`W_s99 = {sw['w_sustained_99']:.2f} s`** (`{sw['collapse_count_after_99']}` collapses){wspd}."
+            f"- **Stage 4 Power 2L Wall-Clock Leader `[Ours]`:** `{best_wall['method_label']}` (`seed={best_wall['config']['train']['seed']}`) hit **`T_s99 = {sw['t_sustained_99']:,}` steps** in **`W_s99 = {sw['w_sustained_99']:.2f} s`** (`{sw['collapse_count_after_99']}` collapses){wspd}."
         )
     lion_clip = [
         r
@@ -1045,9 +1104,9 @@ def build_stage4_progress_markdown(records: list[dict[str, Any]]) -> str:
         lion_note = ""
         if lion_clip:
             lion_ts = " / ".join(_fmt_int(r["stability"]["t_sustained_99"]) for r in sorted(lion_clip, key=lambda x: int(x["config"]["train"]["seed"])))
-            lion_note = f"; without `project_to_sphere` init, Track 1A `Lion + RowClip (c=1.75, wd=0.1)` scored `T_s99 = {lion_ts}` across `{len(lion_clip)}` seed(s), confirming the Track 1A vs. Track 2 separation"
+            lion_note = f"; without `project_to_sphere` init, Track 1A `Lion + RowClip (c=1.75, wd=0.1)` `[Prior: Volchkov & Rivlin 2026]` scored `T_s99 = {lion_ts}` across `{len(lion_clip)}` seed(s), confirming the Track 1A vs. Track 2 separation"
         lines.append(
-            f"- **Negative Results on Pre-LN Minibatch Baselines:** `{adamw_dnf}/{len(adamw_p50)}` no-clip `AdamW` runs returned `T_s99 = DNF` (`{adamw_col}/{len(adamw_p50)}` suffered periodic slingshot collapses under strict `H_min = 5,000`){lion_note}."
+            f"- **Negative Results on Pre-LN Minibatch Baselines `[Prior]`:** `{adamw_dnf}/{len(adamw_p50)}` no-clip `AdamW` `[Prior: Power 2022]` runs returned `T_s99 = DNF` (`{adamw_col}/{len(adamw_p50)}` suffered periodic slingshot collapses under strict `H_min = 5,000`){lion_note}."
         )
     lines.append(
         f"- **Stage 4 Hardware Footprint (RTX 5070 8 GB, TF32 off):** PyTorch peak allocated VRAM `{peak_vram_mb/1024.0:.2f} GB` (`{peak_vram_mb:.1f} MiB`), max training process RSS `{peak_ram_gb:.2f} GB`, Cloud Cost `$0.00`."
@@ -1135,8 +1194,6 @@ def build_readme_verdict_scorecard(records: list[dict[str, Any]]) -> str:
     speedups, w_speedups = [], []
     if cb_n_t and mu_n_t:
         speedups.append(mu_n_t / cb_n_t)
-    if ca_p_t and mu_p_t:
-        speedups.append(mu_p_t / ca_p_t)
     if cb_p_t and mu_p_t:
         speedups.append(mu_p_t / cb_p_t)
     if cb_n_w and mu_n_w:
@@ -1148,30 +1205,43 @@ def build_readme_verdict_scorecard(records: list[dict[str, Any]]) -> str:
     lo_wx = f"{min(w_speedups):.2f}×" if w_speedups else "—"
     hi_wx = f"{max(w_speedups):.2f}×" if w_speedups else "—"
 
+    ca_p_runs = [
+        r
+        for r in p50
+        if r["config"]["optimizer"]["name"] == "go_muon"
+        and abs(float(r["config"]["optimizer"]["lr"]) - 0.04) < 1e-9
+        and abs(float(r["config"]["optimizer"]["weight_decay"]) - 0.25) < 1e-9
+        and r["config"]["optimizer"]["row_clip_max_norm"] == 1.75
+        and abs(float(r["config"]["optimizer"]["aux_lr"]) - 1e-3) < 1e-9
+    ]
+    ca_p_tfs = [int(r["stability"]["t_first_99"]) for r in ca_p_runs if r["stability"]["t_first_99"] is not None]
+    ca_tf_str = f"T_f99 = {min(ca_p_tfs)}–{max(ca_p_tfs)}" if ca_p_tfs else ""
+
     lines = [
-        f"**Short Answer: YES — our locked methods beat the fastest tuned single published baseline by `{lo_x}`–`{hi_x}` in sustained grokking steps (`T_s99`) AND `{lo_wx}`–`{hi_wx}` in GPU wall-clock time (`W_s99`) with `0` collapses across both canonical toy Transformer benchmarks** *(screening seeds `{{101, 102, 103}}`; paired 20-seed confirmation on untouched `{{0..19}}` comes in Stage 6)*.",
+        f"**Short Answer: YES — our top composed method (`Cand B [Ours]`) beats the fastest tuned single published prior-work baseline (`[Prior]`) by `{lo_x}`–`{hi_x}` in sustained grokking steps (`T_s99`) AND `{lo_wx}`–`{hi_wx}` in GPU wall-clock time (`W_s99`) with `0` collapses across both canonical toy Transformer benchmarks** *(screening seeds `{{101, 102, 103}}`; paired 20-seed confirmation on untouched `{{0..19}}` comes in Stage 6)*.",
         "",
-        "| Benchmark (Track 1A: Frozen Arch + Identical $W_0$ + `log1p`-CE) | Our Winning Method | Fastest Tuned Single Baseline | Step Speedup (`T_s99`) | Wall-Clock Speedup (`W_s99`) | Verdict |",
+        "| Benchmark (Track 1A: Frozen Arch + Identical $W_0$ + `log1p`-CE) | Our Method (`[Ours]` — novel composition built on cited primitives) | Fastest Tuned Prior-Work Baseline (`[Prior]`) | Step Speedup (`T_s99`) | Wall-Clock Speedup (`W_s99`) | Verdict |",
         "| :--- | :--- | :--- | :---: | :---: | :---: |",
     ]
     if cb_n_t and mu_n_t and cb_n_w and mu_n_w:
         lines.append(
-            f"| **Nanda 1L `p=113`** (30% full-batch, `n={cb_n_n}` seeds) | **Cand B (`AngularMuown PE5`)**: **`{cb_n_t:,}` steps** / **`{cb_n_w:.2f} s`** (`{cb_n_c}/{cb_n_n}` col) | **`Muon PE5 (lr=0.10, wd=0.50)`**: `{mu_n_t:,}` steps / `{mu_n_w:.2f} s` (`{mu_n_c}/{mu_n_n}` col) *(SOAP: `{_fmt_int(soap_n_t)}` / `{_fmt_sec(soap_n_w)}`; stable `AdamW+Clip`: `{_fmt_int(ad_n_t)}` / `{_fmt_sec(ad_n_w)}`)* | **`{mu_n_t/cb_n_t:.2f}×` faster** (`-{100*(1-cb_n_t/mu_n_t):.1f}%`) | **`{mu_n_w/cb_n_w:.2f}×` faster** (`{soap_n_w/cb_n_w:.2f}×` vs SOAP) | **YES — Beats all baselines in steps & time** |"
-        )
-    if ca_p_t and mu_p_t and ca_p_w and mu_p_w:
-        lines.append(
-            f"| **Power 2L `p=97`** (50% `BS=512`, Step Champion, `n={ca_p_n}` vs `n={mu_p_n}` live) | **Cand A (`Go-MUON PE5 + RowClip c=1.75`)**: **`{ca_p_t:,}` steps** (`{ca_p_t//10}` ep) / `{ca_p_w:.2f} s` (`{ca_p_c}/{ca_p_n}` col) | **`Muon PE5 (lr=0.03, wd=0.10)`**: `{mu_p_t:,}` steps / `{mu_p_w:.2f} s` (`{mu_p_c}/{mu_p_n}` col) *(`AdamW`: `{adamw_p_dnf}/{len(adamw_p)}` DNF; `Lion+Clip init=None`: `{_fmt_int(lion_p_t)}`)* | **`{mu_p_t/ca_p_t:.2f}×` faster** (`{570/ca_p_t:.1f}×` vs published `cliptogrok` 570) | `{mu_p_w/ca_p_w:.2f}×` (`{ca_p_w:.1f}s` vs `{mu_p_w:.1f}s`) | **YES — New Track 1A step record** |"
+            f"| **Nanda 1L `p=113`** (30% full-batch, `n={cb_n_n}` seeds) | **Cand B `[Ours]`** (`AngularMuown` + `PE5` + `log1p`-CE): **`{cb_n_t:,}` steps** / **`{cb_n_w:.2f} s`** (`{cb_n_c}/{cb_n_n}` col) | **`Muon PE5` `[Prior: Jordan 2024 / Janati 2026]`**: `{mu_n_t:,}` steps / `{mu_n_w:.2f} s` (`{mu_n_c}/{mu_n_n}` col) *(`SOAP` `[Prior: Vyas 2024]`: `{_fmt_int(soap_n_t)}` / `{_fmt_sec(soap_n_w)}`; `AdamW+RowClip` `[Prior: AdamW + Volchkov 2026]`: `{_fmt_int(ad_n_t)}` / `{_fmt_sec(ad_n_w)}`)* | **`{mu_n_t/cb_n_t:.2f}×` faster** (`-{100*(1-cb_n_t/mu_n_t):.1f}%`) | **`{mu_n_w/cb_n_w:.2f}×` faster** (`{soap_n_w/cb_n_w:.2f}×` vs `SOAP` `[Prior]`) | **YES — Beats all prior baselines in steps & time** |"
         )
     if cb_p_t and mu_p_t and cb_p_w and mu_p_w:
         lines.append(
-            f"| **Power 2L `p=97`** (50% `BS=512`, Wall-Clock Champion, `n={cb_p_n}` vs `n={mu_p_n}` live) | **Cand B (`AngularMuown PE5, no-clip`)**: **`{cb_p_t:,}` steps** / **`{cb_p_w:.2f} s`** (`{cb_p_c}/{cb_p_n}` col) | **`Muon PE5 (lr=0.03, wd=0.10)`**: `{mu_p_t:,}` steps / `{mu_p_w:.2f} s` (`{mu_p_c}/{mu_p_n}` col) | **`{mu_p_t/cb_p_t:.2f}×` faster** | **`{mu_p_w/cb_p_w:.2f}×` faster** | **YES — Beats all baselines in steps & time** |"
+            f"| **Power 2L `p=97`** (50% `BS=512`, Overall Leader, `n={cb_p_n}` vs `n={mu_p_n}` live) | **Cand B `[Ours]`** (`AngularMuown` + `PE5` + `log1p`-CE, no-clip): **`{cb_p_t:,}` steps** (`~{cb_p_t//10}` ep) / **`{cb_p_w:.2f} s`** (`{cb_p_c}/{cb_p_n}` col) | **`Muon PE5` `[Prior: Jordan 2024 / Janati 2026]`**: `{mu_p_t:,}` steps / `{mu_p_w:.2f} s` (`{mu_p_c}/{mu_p_n}` col) *(`AdamW` `[Prior: Power 2022]`: `{adamw_p_dnf}/{len(adamw_p)}` DNF; `Lion+RowClip init=None` `[Prior: Volchkov 2026]`: `{_fmt_int(lion_p_t)}`)* | **`{mu_p_t/cb_p_t:.2f}×` faster** (`{570/cb_p_t:.1f}×` vs published `Clip to Grok` `[Prior]` 570) | **`{mu_p_w/cb_p_w:.2f}×` faster** | **YES — Beats all prior baselines in steps & time** |"
+        )
+    if ca_p_t and mu_p_t and ca_p_w and mu_p_w:
+        verdict_a = "YES (steps) / slower wall-clock" if ca_p_w > mu_p_w else "YES — Beats prior baselines in steps & time"
+        lines.append(
+            f"| **Power 2L `p=97`** (50% `BS=512`, Cand A, `n={ca_p_n}` vs `n={mu_p_n}` live) | **Cand A `[Ours]`** (`Go-MUON` + `PE5` + `RowClip c=1.75` + `log1p`-CE): **`{ca_p_t:,}` steps** (`{ca_tf_str}`) / `{ca_p_w:.2f} s` (`{ca_p_c}/{ca_p_n}` col) | **`Muon PE5` `[Prior: Jordan 2024 / Janati 2026]`**: `{mu_p_t:,}` steps / `{mu_p_w:.2f} s` (`{mu_p_c}/{mu_p_n}` col) | **`{mu_p_t/ca_p_t:.2f}×` faster** (`{570/ca_p_t:.1f}×` vs published `Clip to Grok` `[Prior]` 570) | `{mu_p_w/ca_p_w:.2f}×` (`{ca_p_w:.1f}s` vs `{mu_p_w:.1f}s`) | **{verdict_a}** |"
         )
     lines.extend(
         [
             "",
-            "**Where methods did *not* beat baselines (honest negative results):**",
-            f"- **Cand A (`Go-MUON PE5 + RowClip c=4.0`) on unnormalized Nanda 1L `p=113`:** median `{_fmt_int(ca_n_t)}` steps (`{_fmt_sec(ca_n_w)}`) — **trailed** plain `Muon PE5` (`{_fmt_int(mu_n_t)}`), `SOAP` (`{_fmt_int(soap_n_t)}`), and **Cand B (`AngularMuown`, `{_fmt_int(cb_n_t)}`)** because unnormalized Nanda 1L cannot use tight `RowClip`, whereas Pre-LN Power 2L unlocks `Go-MUON + RowClip c=1.75` (`{_fmt_int(ca_p_t)}` steps).",
-            "- **Other tested ideas that failed or trailed:** `NorMuon` (collapsed), `MuonHyperball` at init radius (`DNF`), `Muon + OrthoGrad-Interface` (collapsed), Track 1B losses (`StableMax`, `Harmonic`, `R2G` trailed Track 1A `log1p`-CE on `T_s99`), and unmodified Nanda `aux_lr=4e-3` on Power 2L (collapsed until lowered to `aux_lr=1e-3`).",
+            "**Where methods did *not* beat prior baselines (honest negative results):**",
+            f"- **Cand A `[Ours]` (`Go-MUON + PE5 + RowClip c=4.0 + log1p-CE`) on unnormalized Nanda 1L `p=113`:** median `{_fmt_int(ca_n_t)}` steps (`{_fmt_sec(ca_n_w)}`) — **trailed** plain `Muon PE5` `[Prior: Jordan 2024 / Janati 2026]` (`{_fmt_int(mu_n_t)}`), `SOAP` `[Prior: Vyas 2024]` (`{_fmt_int(soap_n_t)}`), and **Cand B `[Ours]` (`AngularMuown + PE5 + log1p-CE`, `{_fmt_int(cb_n_t)}`)** because unnormalized Nanda 1L cannot use tight `RowClip`, whereas Pre-LN Power 2L unlocks **Cand A `[Ours]` (`c=1.75`)** (`{_fmt_int(ca_p_t)}` steps).",
+            "- **Other tested prior/candidate variants that failed or trailed:** `NorMuon` `[Prior: Li 2025]` (collapsed), `MuonHyperball` `[Prior: NVIDIA Emerging-Optimizers]` at init radius (`DNF`), `Muon + OrthoGrad-Interface` `[Ours/Prior hybrid]` (collapsed), Track 1B losses (`StableMax` `[Prior: Prieto 2025]`, `Harmonic` `[Prior: Baek 2025]`, `R2G` `[Prior: Tao 2026]` trailed Track 1A `log1p`-CE on `T_s99`), and unmodified Nanda `aux_lr=4e-3` on Power 2L (collapsed until lowered to `aux_lr=1e-3`).",
             "- **What is still unconfirmed:** Non-commutative $S_5$ & mod-div controls (`Stage 4c`), causal ablations (`Stage 5`), and the locked paired **20-seed confirmation on untouched seeds `{0..19}`** (`Stage 6`).",
         ]
     )

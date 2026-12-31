@@ -1,18 +1,18 @@
-| Method (`Power 2L p=97, 50% BS=512`, Track 1A `init_norm=None`, `6k+5k`) | Seeds (`n`) | `T_f99` | `T_s99` | Median `T_s99` | Median `W_s99` | Collapses (seeds / steps) | Med `N_eff` / `cfam` |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| CandA: Go-MUON (PE5, K=4, lr=0.04, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | `101` (1) | `150` | `150` | **150** | **24.01 s** | `0/1` (0) | `19.2` / `91.0%` |
-| CandB: AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101/102` (2) | `260 / 250` | `260 / 250` | **255** | **11.41 s** | `0/2` (0) | `9.7` / `98.9%` |
-| CandB: AngularMuown (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101/102` (2) | `270 / 250` | `270 / 250` | **260** | **12.47 s** | `0/2` (0) | `9.6` / `99.2%` |
-| CandB: AngularMuown (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | `101` (1) | `270` | `270` | **270** | **14.91 s** | `0/1` (0) | `9.6` / `99.1%` |
-| CandB: AngularMuown (PE5, lr=0.10, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `310` | `310` | **310** | **15.61 s** | `0/1` (0) | `11.3` / `99.3%` |
-| Muon (PE5, lr=0.02, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `600` | `630` | **630** | **22.70 s** | `0/1` (0) | `29.6` / `80.0%` |
-| Muon (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101/102` (2) | `560 / 590` | `600 / 800` | **700** | **26.85 s** | `0/2` (0) | `25.5` / `78.2%` |
-| CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101/102` (2) | `390 / 390` | `890 / 1,030` | **960** | **42.08 s** | `0/2` (0) | `22.4` / `74.8%` |
-| CandB: AngularMuown (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `380` | `1,380` | **1,380** | **64.56 s** | `0/1` (0) | `30.4` / `81.2%` |
-| Muon (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `260` | `1,430` | **1,430** | **55.74 s** | `0/1` (0) | `6.2` / `82.8%` |
-| Muon (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `330` | `1,440` | **1,440** | **57.32 s** | `0/1` (0) | `9.1` / `75.9%` |
-| Muon (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | `101` (1) | `260` | `1,630` | **1,630** | **67.64 s** | `0/1` (0) | `6.2` / `78.7%` |
-| CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `600` | `1,700` | **1,700** | **78.04 s** | `0/1` (0) | `41.9` / `81.9%` |
-| Go-MUON (PE5, K=4, lr=0.04, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `150` | `1,770` | **1,770** | **160.85 s** | `0/1` (0) | `18.9` / `92.2%` |
-| CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `780` | `2,000` | **2,000** | **90.89 s** | `0/1` (0) | `8.1` / `80.3%` |
-| CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | `101` (1) | `790` | `2,750` | **2,750** | **114.40 s** | `0/1` (0) | `7.6` / `78.8%` |
+| Origin | Method (`Power 2L p=97, 50% BS=512`, Track 1A `init_norm=None`, `6k+5k`) | Seeds (`n`) | `T_f99` | `T_s99` | Median `T_s99` | Median `W_s99` | Collapses (seeds / steps) | Med `N_eff` / `cfam` |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Ours** (`Cand B`: AngularMuown+PE5) | CandB: AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101/102` (2) | `260 / 250` | `260 / 250` | **255** | **11.41 s** | `0/2` (0) | `9.7` / `98.9%` |
+| **Ours** (`Cand B`: AngularMuown+PE5) | CandB: AngularMuown (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101/102` (2) | `270 / 250` | `270 / 250` | **260** | **12.47 s** | `0/2` (0) | `9.6` / `99.2%` |
+| **Ours** (`Cand B`: AngularMuown+PE5) | CandB: AngularMuown (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | `101` (1) | `270` | `270` | **270** | **14.91 s** | `0/1` (0) | `9.6` / `99.1%` |
+| **Ours** (`Cand B`: AngularMuown+PE5) | CandB: AngularMuown (PE5, lr=0.10, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `310` | `310` | **310** | **15.61 s** | `0/1` (0) | `11.3` / `99.3%` |
+| **Ours** (`Cand A`: Go-MUON+PE5+Clip) | CandA: Go-MUON (PE5, K=4, lr=0.04, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | `101/102` (2) | `150 / 170` | `150 / 680` | **415** | **42.55 s** | `0/2` (0) | `18.6` / `92.1%` |
+| Prior (`Jordan 2024 / Janati 2026`) | Muon (PE5, lr=0.02, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `600` | `630` | **630** | **22.70 s** | `0/1` (0) | `29.6` / `80.0%` |
+| Prior (`Jordan 2024 / Janati 2026`) | Muon (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101/102` (2) | `560 / 590` | `600 / 800` | **700** | **26.85 s** | `0/2` (0) | `25.5` / `78.2%` |
+| **Ours** (`Cand B` #2: Unscaled C-Muon+PE5) | CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101/102` (2) | `390 / 390` | `890 / 1,030` | **960** | **42.08 s** | `0/2` (0) | `22.4` / `74.8%` |
+| **Ours** (`Cand B`: AngularMuown+PE5) | CandB: AngularMuown (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `380` | `1,380` | **1,380** | **64.56 s** | `0/1` (0) | `30.4` / `81.2%` |
+| Prior (`Jordan 2024 / Janati 2026`) | Muon (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `260` | `1,430` | **1,430** | **55.74 s** | `0/1` (0) | `6.2` / `82.8%` |
+| Prior (`Jordan 2024 / Janati 2026`) | Muon (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `330` | `1,440` | **1,440** | **57.32 s** | `0/1` (0) | `9.1` / `75.9%` |
+| Prior (`Jordan 2024 / Janati 2026`) | Muon (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | `101` (1) | `260` | `1,630` | **1,630** | **67.64 s** | `0/1` (0) | `6.2` / `78.7%` |
+| **Ours** (`Cand B` #2: Unscaled C-Muon+PE5) | CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `600` | `1,700` | **1,700** | **78.04 s** | `0/1` (0) | `41.9` / `81.9%` |
+| Prior (`Che 2026` + PE5 no-clip) | Go-MUON (PE5, K=4, lr=0.04, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `150` | `1,770` | **1,770** | **160.85 s** | `0/1` (0) | `18.9` / `92.2%` |
+| **Ours** (`Cand B` #2: Unscaled C-Muon+PE5) | CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `780` | `2,000` | **2,000** | **90.89 s** | `0/1` (0) | `8.1` / `80.3%` |
+| **Ours** (`Cand B` #2: Unscaled C-Muon+PE5) | CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | `101` (1) | `790` | `2,750` | **2,750** | **114.40 s** | `0/1` (0) | `7.6` / `78.8%` |
