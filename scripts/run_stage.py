@@ -155,10 +155,11 @@ def _make_nanda_screen(
     mech_eval_every: int = 1_000,
     save_checkpoint: bool = False,
     task_name: str = "mod_add_nanda",
+    model_overrides: dict[str, Any] | None = None,
     notes: str = "",
     dashboard_url: str | None = None,
 ) -> ExperimentConfig:
-    """Factory for symmetric Rev. 3 Nanda 1L p=113 screening/control runs."""
+    """Factory for symmetric Rev. 3/4 Nanda 1L p=113 screening/control/Track 2 runs."""
     return ExperimentConfig(
         run_id=run_id,
         stage=stage,
@@ -166,7 +167,7 @@ def _make_nanda_screen(
         method_label=method_label,
         notes=notes,
         task=nanda_p113_task(seed=seed, name=task_name),
-        model=nanda_1l_model(),
+        model=nanda_1l_model(**(model_overrides or {})),
         loss=loss or LossConfig(name="log1p_ce"),
         optimizer=opt,
         train=TrainConfig(
@@ -2895,6 +2896,422 @@ def build_stage4a_power_p97_50_screen_configs(dashboard_url: str | None = None) 
     return cfgs
 
 
+def build_stage4b1_power_50_gate_configs(dashboard_url: str | None = None) -> list[ExperimentConfig]:
+    """Stage 4b1 (`S4-01B1`): Boundary fairness checks (`AdamW`/`Muon`) + 3-seed `{102, 103}` gate on Power 2L 50% BS=512.
+
+    Local explanation:
+        Closes two potential fairness critiques from Stage 4a before moving to 30% & full-batch:
+        (1) Lower-WD/LR `AdamW` (`wd in {0.1, 0.3, 0.5}`, `lr=3e-4`) & `SOAP (wd=0.3)` so
+            elementwise/Kronecker baselines have collapse-free Goldilocks points on `BS=512`;
+        (2) Interior/lower `Muon PE5` (`lr=0.03 wd=0.25`, `lr=0.02 wd=0.10`) so plain Muon is
+            not boundary-censored;
+        (3) Completes paired `{102, 103}` 3-seed selection gate for `Cand A (Go-MUON+Clip)`,
+            paired no-clip `Go-MUON`, `Cand B (AngularMuown wd=0.10 & wd=0.25)`, `C-Muon`,
+            `Muon`, and `Lion+RowClip (wd=0.1)`, saving checkpoints on `s102` winners for HF.
+    Global context:
+        Strictly confined to screening seeds `{101, 102, 103}` on uniform `6k+5k` budget.
+    """
+    sb, sh = 6_000, 5_000
+    cfgs: list[ExperimentConfig] = [
+        # --- Part 1: Seed 101 Boundary Fairness Checks (AdamW, Muon) ---
+        _make_power_screen(
+            "S4-01B_base_adamw_lr1e-3_wd0.1_s101",
+            "stage4",
+            "1A",
+            "AdamW (lr=1e-3, wd=0.1) + log1p-CE",
+            OptimizerConfig(name="adamw", lr=1e-3, weight_decay=0.1, beta1=0.9, beta2=0.98),
+            seed=101,
+            search_budget=sb,
+            stability_horizon=sh,
+            notes="Lower-WD AdamW boundary check seeking collapse-free BS=512 Power 2L baseline.",
+            dashboard_url=dashboard_url,
+        ),
+        _make_power_screen(
+            "S4-01B_base_adamw_lr1e-3_wd0.3_s101",
+            "stage4",
+            "1A",
+            "AdamW (lr=1e-3, wd=0.3) + log1p-CE",
+            OptimizerConfig(name="adamw", lr=1e-3, weight_decay=0.3, beta1=0.9, beta2=0.98),
+            seed=101,
+            search_budget=sb,
+            stability_horizon=sh,
+            notes="Lower-WD AdamW (wd=0.3) boundary check on Power 2L BS=512.",
+            dashboard_url=dashboard_url,
+        ),
+        _make_power_screen(
+            "S4-01B_base_adamw_lr1e-3_wd0.5_s101",
+            "stage4",
+            "1A",
+            "AdamW (lr=1e-3, wd=0.5) + log1p-CE",
+            OptimizerConfig(name="adamw", lr=1e-3, weight_decay=0.5, beta1=0.9, beta2=0.98),
+            seed=101,
+            search_budget=sb,
+            stability_horizon=sh,
+            notes="Lower-WD AdamW (wd=0.5) boundary check on Power 2L BS=512.",
+            dashboard_url=dashboard_url,
+        ),
+        _make_power_screen(
+            "S4-01B_base_adamw_lr3e-4_wd0.5_s101",
+            "stage4",
+            "1A",
+            "AdamW (lr=3e-4, wd=0.5) + log1p-CE",
+            OptimizerConfig(name="adamw", lr=3e-4, weight_decay=0.5, beta1=0.9, beta2=0.98),
+            seed=101,
+            search_budget=sb,
+            stability_horizon=sh,
+            notes="Lower-LR AdamW (lr=3e-4, wd=0.5) slingshot-free check on Power 2L BS=512.",
+            dashboard_url=dashboard_url,
+        ),
+        _make_power_screen(
+            "S4-01B_base_muon_pe5_lr0.03_wd0.25_alr1e-3_noclip_s101",
+            "stage4",
+            "1A",
+            "Muon (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE",
+            OptimizerConfig(
+                name="muon",
+                lr=0.03,
+                aux_lr=1e-3,
+                weight_decay=0.25,
+                aux_weight_decay=0.5,
+                momentum=0.95,
+                polar_method="polar_express",
+                polar_steps=5,
+            ),
+            seed=101,
+            search_budget=sb,
+            stability_horizon=sh,
+            notes="Interior WD=0.25 check for Muon PE5 at lr=0.03 on Power 2L BS=512.",
+            dashboard_url=dashboard_url,
+        ),
+        _make_power_screen(
+            "S4-01B_base_muon_pe5_lr0.02_wd0.10_alr1e-3_noclip_s101",
+            "stage4",
+            "1A",
+            "Muon (PE5, lr=0.02, wd=0.10, aux=1e-3, no-clip) + log1p-CE",
+            OptimizerConfig(
+                name="muon",
+                lr=0.02,
+                aux_lr=1e-3,
+                weight_decay=0.10,
+                aux_weight_decay=0.5,
+                momentum=0.95,
+                polar_method="polar_express",
+                polar_steps=5,
+            ),
+            seed=101,
+            search_budget=sb,
+            stability_horizon=sh,
+            notes="Lower-LR boundary check for Muon PE5 on Power 2L BS=512.",
+            dashboard_url=dashboard_url,
+        ),
+    ]
+
+    # --- Part 2: Complete 3-Seed {102, 103} Gate on Power 2L 50% BS=512 (save_checkpoint on s102 winners) ---
+    for s in (102, 103):
+        cfgs.extend(
+            [
+                _make_power_screen(
+                    f"S4-01B_base_lion_rowclip_c1.75_lr1e-3_wd0.1_s{s}",
+                    "stage4",
+                    "1A",
+                    "Lion + RowClip (c=1.75, lr=1e-3, wd=0.1, init=None) + log1p-CE",
+                    OptimizerConfig(
+                        name="lion",
+                        lr=1e-3,
+                        weight_decay=0.1,
+                        beta1=0.9,
+                        beta2=0.97,
+                        row_clip_max_norm=1.75,
+                        row_clip_1d=False,
+                    ),
+                    seed=s,
+                    search_budget=sb,
+                    stability_horizon=sh,
+                    notes="3-seed completion for Track 1A Lion + RowClip (c=1.75, wd=0.1, init=None).",
+                    dashboard_url=dashboard_url,
+                ),
+                _make_power_screen(
+                    f"S4-01B_base_muon_pe5_lr0.03_wd0.10_alr1e-3_noclip_s{s}",
+                    "stage4",
+                    "1A",
+                    "Muon (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE",
+                    OptimizerConfig(
+                        name="muon",
+                        lr=0.03,
+                        aux_lr=1e-3,
+                        weight_decay=0.10,
+                        aux_weight_decay=0.5,
+                        momentum=0.95,
+                        polar_method="polar_express",
+                        polar_steps=5,
+                    ),
+                    seed=s,
+                    search_budget=sb,
+                    stability_horizon=sh,
+                    save_checkpoint=(s == 102),
+                    notes="3-seed completion for fastest plain Muon PE5 baseline on Power 2L 50% BS=512.",
+                    dashboard_url=dashboard_url,
+                ),
+                _make_power_screen(
+                    f"S4-01B_candB_cmuon_pe5_lr0.03_wd0.25_alr1e-3_noclip_s{s}",
+                    "stage4",
+                    "1A",
+                    "CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE",
+                    OptimizerConfig(
+                        name="c_muon",
+                        lr=0.03,
+                        aux_lr=1e-3,
+                        weight_decay=0.25,
+                        aux_weight_decay=0.5,
+                        momentum=0.95,
+                        polar_method="polar_express",
+                        polar_steps=5,
+                    ),
+                    seed=s,
+                    search_budget=sb,
+                    stability_horizon=sh,
+                    notes="3-seed completion for Unscaled C-Muon on Power 2L 50% BS=512.",
+                    dashboard_url=dashboard_url,
+                ),
+                _make_power_screen(
+                    f"S4-01B_candB_angmuown_pe5_lr0.06_wd0.10_alr1e-3_noclip_s{s}",
+                    "stage4",
+                    "1A",
+                    "CandB: AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3, no-clip) + log1p-CE",
+                    OptimizerConfig(
+                        name="angular_muown",
+                        lr=0.06,
+                        aux_lr=1e-3,
+                        weight_decay=0.10,
+                        aux_weight_decay=0.2,
+                        momentum=0.95,
+                        angular_c=0.002,
+                        angular_p=1.0,
+                        angular_warmup=200,
+                        polar_method="polar_express",
+                        polar_steps=5,
+                    ),
+                    seed=s,
+                    search_budget=sb,
+                    stability_horizon=sh,
+                    save_checkpoint=(s == 102),
+                    notes="3-seed completion for wall-clock champion Cand B AngularMuown (wd=0.10).",
+                    dashboard_url=dashboard_url,
+                ),
+                _make_power_screen(
+                    f"S4-01B_candB_angmuown_pe5_lr0.06_wd0.25_alr1e-3_noclip_s{s}",
+                    "stage4",
+                    "1A",
+                    "CandB: AngularMuown (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE",
+                    OptimizerConfig(
+                        name="angular_muown",
+                        lr=0.06,
+                        aux_lr=1e-3,
+                        weight_decay=0.25,
+                        aux_weight_decay=0.5,
+                        momentum=0.95,
+                        angular_c=0.002,
+                        angular_p=1.0,
+                        angular_warmup=200,
+                        polar_method="polar_express",
+                        polar_steps=5,
+                    ),
+                    seed=s,
+                    search_budget=sb,
+                    stability_horizon=sh,
+                    notes="3-seed completion for Cand B AngularMuown (wd=0.25).",
+                    dashboard_url=dashboard_url,
+                ),
+                _make_power_screen(
+                    f"S4-01B_candA_go_muon_pe5_lr0.04_wd0.25_alr1e-3_clip1.75_s{s}",
+                    "stage4",
+                    "1A",
+                    "CandA: Go-MUON (PE5, K=4, lr=0.04, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE",
+                    OptimizerConfig(
+                        name="go_muon",
+                        lr=0.04,
+                        aux_lr=1e-3,
+                        weight_decay=0.25,
+                        aux_weight_decay=0.5,
+                        momentum=0.8,
+                        kfac_refresh_k=4,
+                        polar_method="polar_express",
+                        polar_steps=5,
+                        row_clip_max_norm=1.75,
+                        row_clip_1d=False,
+                    ),
+                    seed=s,
+                    search_budget=sb,
+                    stability_horizon=sh,
+                    save_checkpoint=(s == 102),
+                    notes="3-seed completion for step champion Cand A Go-MUON + RowClip (c=1.75).",
+                    dashboard_url=dashboard_url,
+                ),
+                _make_power_screen(
+                    f"S4-01B_base_go_muon_pe5_lr0.04_wd0.25_alr1e-3_noclip_s{s}",
+                    "stage4",
+                    "1A",
+                    "Go-MUON (PE5, K=4, lr=0.04, wd=0.25, aux=1e-3, no-clip) + log1p-CE",
+                    OptimizerConfig(
+                        name="go_muon",
+                        lr=0.04,
+                        aux_lr=1e-3,
+                        weight_decay=0.25,
+                        aux_weight_decay=0.5,
+                        momentum=0.8,
+                        kfac_refresh_k=4,
+                        polar_method="polar_express",
+                        polar_steps=5,
+                    ),
+                    seed=s,
+                    search_budget=sb,
+                    stability_horizon=sh,
+                    notes="3-seed paired no-clip Go-MUON control verifying RowClip c=1.75 causal stability gain.",
+                    dashboard_url=dashboard_url,
+                ),
+            ]
+        )
+    return cfgs
+
+
+def build_stage4d_nanda_track2_and_randortho_configs(dashboard_url: str | None = None) -> list[ExperimentConfig]:
+    """Stage 4d-Nanda (`S4-03B`): Track 2 matched `1/16` embed init + norm readout (`2611.03156`) & `random_ortho` control.
+
+    Local explanation:
+        Applies Hampton et al. (2026, arXiv:2611.03156 Table 2) `init_embed_scale=1/16=0.0625`
+        and `normalized_readout=True (tau=10.0)` EQUALLY across `AdamW (wd=0)`, `AdamW (wd=1)`,
+        `Muon PE5`, `AngularMuown PE5`, and `C-Muon PE5` on Nanda 1L p=113 30% full-batch across
+        `{101, 102, 103}` (`6k+5k`), plus the `RandomOrthogonalControlOptimizer` (`random_ortho`)
+        negative control verifying polar orthogonalization is causally necessary.
+    Global context:
+        Directly tests Track 2 controlled initialization parity (Review #1 C5) without confounding Track 1A.
+    """
+    sb, sh = 6_000, 5_000
+    t2_model = dict(init_embed_scale=1.0 / 16.0, normalized_readout=True, readout_tau=10.0)
+    cfgs: list[ExperimentConfig] = [
+        # Negative Control: Random semi-orthogonal updates (same lr/wd/aux as Muon & AngularMuown)
+        _make_nanda_screen(
+            "S4-03_ctrl_random_ortho_lr0.10_wd0.50_s101",
+            "stage4",
+            "control",
+            "Control: Random-Orthogonal Matrix Updates (lr=0.10, wd=0.50) + log1p-CE",
+            OptimizerConfig(
+                name="random_ortho",
+                lr=0.10,
+                aux_lr=4e-3,
+                weight_decay=0.50,
+                aux_weight_decay=1.0,
+            ),
+            seed=101,
+            search_budget=sb,
+            stability_horizon=sh,
+            notes="Negative control replacing polar orthogonalization with random semi-orthogonal matrices.",
+            dashboard_url=dashboard_url,
+        ),
+    ]
+    for s in (101, 102, 103):
+        cfgs.extend(
+            [
+                _make_nanda_screen(
+                    f"S4-03_track2B_hampton_adamw_lr1e-3_wd0.0_s{s}",
+                    "stage4",
+                    "2",
+                    "Track 2B (1/16+NormReadout): AdamW (lr=1e-3, wd=0.0) + log1p-CE",
+                    OptimizerConfig(name="adamw", lr=1e-3, weight_decay=0.0, beta1=0.9, beta2=0.98),
+                    seed=s,
+                    search_budget=sb,
+                    stability_horizon=sh,
+                    model_overrides=t2_model,
+                    notes="Verbatim Hampton et al. (2026, arXiv:2611.03156 Table 2) AdamW wd=0 reproduction.",
+                    dashboard_url=dashboard_url,
+                ),
+                _make_nanda_screen(
+                    f"S4-03_track2B_hampton_adamw_lr3e-3_wd1.0_s{s}",
+                    "stage4",
+                    "2",
+                    "Track 2B (1/16+NormReadout): AdamW (lr=3e-3, wd=1.0) + log1p-CE",
+                    OptimizerConfig(name="adamw", lr=3e-3, weight_decay=1.0, beta1=0.9, beta2=0.98),
+                    seed=s,
+                    search_budget=sb,
+                    stability_horizon=sh,
+                    model_overrides=t2_model,
+                    notes="Matched Track 2B Goldilocks AdamW (lr=3e-3, wd=1.0).",
+                    dashboard_url=dashboard_url,
+                ),
+                _make_nanda_screen(
+                    f"S4-03_track2B_hampton_muon_pe5_lr0.10_wd0.50_s{s}",
+                    "stage4",
+                    "2",
+                    "Track 2B (1/16+NormReadout): Muon (PE5, lr=0.10, wd=0.50) + log1p-CE",
+                    OptimizerConfig(
+                        name="muon",
+                        lr=0.10,
+                        aux_lr=4e-3,
+                        weight_decay=0.50,
+                        aux_weight_decay=1.0,
+                        momentum=0.95,
+                        polar_method="polar_express",
+                        polar_steps=5,
+                    ),
+                    seed=s,
+                    search_budget=sb,
+                    stability_horizon=sh,
+                    model_overrides=t2_model,
+                    notes="Matched Track 2B plain Muon PE5.",
+                    dashboard_url=dashboard_url,
+                ),
+                _make_nanda_screen(
+                    f"S4-03_track2B_hampton_angmuown_pe5_lr0.10_wd0.50_s{s}",
+                    "stage4",
+                    "2",
+                    "Track 2B (1/16+NormReadout): CandB AngularMuown (PE5, lr=0.10, wd=0.50) + log1p-CE",
+                    OptimizerConfig(
+                        name="angular_muown",
+                        lr=0.10,
+                        aux_lr=4e-3,
+                        weight_decay=0.50,
+                        aux_weight_decay=1.0,
+                        momentum=0.95,
+                        angular_c=0.002,
+                        angular_p=1.0,
+                        angular_warmup=200,
+                        polar_method="polar_express",
+                        polar_steps=5,
+                    ),
+                    seed=s,
+                    search_budget=sb,
+                    stability_horizon=sh,
+                    model_overrides=t2_model,
+                    notes="Matched Track 2B Locked Candidate B AngularMuown PE5.",
+                    dashboard_url=dashboard_url,
+                ),
+                _make_nanda_screen(
+                    f"S4-03_track2B_hampton_cmuon_pe5_lr0.06_wd0.50_s{s}",
+                    "stage4",
+                    "2",
+                    "Track 2B (1/16+NormReadout): CandB-RunnerUp C-Muon (PE5, lr=0.06, wd=0.50) + log1p-CE",
+                    OptimizerConfig(
+                        name="c_muon",
+                        lr=0.06,
+                        aux_lr=4e-3,
+                        weight_decay=0.50,
+                        aux_weight_decay=1.0,
+                        momentum=0.95,
+                        polar_method="polar_express",
+                        polar_steps=5,
+                    ),
+                    seed=s,
+                    search_budget=sb,
+                    stability_horizon=sh,
+                    model_overrides=t2_model,
+                    notes="Matched Track 2B Unscaled C-Muon PE5.",
+                    dashboard_url=dashboard_url,
+                ),
+            ]
+        )
+    return cfgs
+
+
 STAGE_REGISTRY: dict[str, Callable[[str | None], list[ExperimentConfig]]] = {
     "stage1": build_stage1_configs,
     "stage2a": build_stage2a_configs,
@@ -2907,6 +3324,8 @@ STAGE_REGISTRY: dict[str, Callable[[str | None], list[ExperimentConfig]]] = {
     "stage3b_closure": build_stage3b_closure_configs,
     "stage3c_showdown": build_stage3c_showdown_configs,
     "stage4a_power_p97_50_screen": build_stage4a_power_p97_50_screen_configs,
+    "stage4b1_power_50_gate": build_stage4b1_power_50_gate_configs,
+    "stage4d_nanda_track2_and_randortho": build_stage4d_nanda_track2_and_randortho_configs,
 }
 
 
