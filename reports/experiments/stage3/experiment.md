@@ -19,9 +19,9 @@ Some groups include earlier runs of the same configuration. A complete triplet p
 <!-- AUTO:STAGE3_3SEED_TABLE:START -->
 | Rank | Origin | Method (`log1p`-CE unless noted; Nanda 1L `p=113` 30%, `10k+5k`) | `s101 / s102 / s103` `T_s99` | Median `T_s99` | Mean `T_s99` | Median `W_s99` | Collapsed Seeds | Median `N_eff` / `cfam` |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 1 | **Ours** (`Cand B`: AngularMuown+PE5+log1p) | Locked Cand B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip) | `460 / 450 / 400` | **450** | 436.7 | **14.29 s** | `0/3` | `2.6` / `98.9%` |
+| 1 | **Ours** (`Cand B`: AngularMuown+PE5+log1p) | Selected B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip) | `460 / 450 / 400` | **450** | 436.7 | **14.29 s** | `0/3` | `2.6` / `98.9%` |
 | 2 | **Ours** (`Cand B` pool: AngularMuown+PE5) | CandB-Pool: AngularMuown (PE5, lr=0.10, wd=0.35, no-clip) | `470 / 630 / 480` | **480** | 526.7 | **14.83 s** | `0/3` | `1.9` / `99.0%` |
-| 3 | **Ours** (`Cand B` pool: C-Muon+PE5) | CandB-Pool #2: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.50, no-clip) | `600 / 1,050 / 580` | **600** | 743.3 | **18.07 s** | `0/3` | `6.7` / `88.3%` |
+| 3 | **Ours** (`Cand B` pool: C-Muon+PE5) | CandB-Pool: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.50, no-clip) | `600 / 1,050 / 580` | **600** | 743.3 | **18.07 s** | `0/3` | `6.7` / `88.3%` |
 | 4 | **Ours** (`Cand B` pool: AngularMuown+PE5) | CandB-Pool: AngularMuown (PE5, lr=0.06, wd=0.50, no-clip) | `650 / 990 / 480` | **650** | 706.7 | **19.46 s** | `0/3` | `3.0` / `99.2%` |
 | 5 | **Ours** (`Cand B` pool: AngularMuown+PE5) | CandB-Pool: AngularMuown (PE5, lr=0.06, wd=0.25, no-clip) | `1,200 / 810 / 800` | **810** | 936.7 | **24.07 s** | `0/3` | `1.9` / `99.0%` |
 | 6 | **Ours** (`Cand B` pool: C-Muon+PE5) | CandB-Pool: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.25, no-clip) | `810 / 790 / 1,480` | **810** | 1,026.7 | **24.49 s** | `0/3` | `7.8` / `96.0%` |
@@ -30,17 +30,17 @@ Some groups include earlier runs of the same configuration. A complete triplet p
 | 9 | Prior (`Jordan 2024 / Janati 2026`) | Selected baseline: Muon (PE5, lr=0.10, wd=0.50, no-clip) | `1,190 / 1,680 / 910` | **1,190** | 1,260.0 | **31.99 s** | `0/3` | `55.9` / `40.2%` |
 | 10 | Prior (`Vyas 2024`) | Baseline: SOAP (lr=3e-3, wd=3.0, aux_wd=3.0) | `1,200 / 1,070 / 1,230` | **1,200** | 1,166.7 | **65.88 s** | `0/3` | `5.0` / `84.9%` |
 | 11 | Prior (`Jordan 2024 / Janati 2026`) | Baseline: Muon (PE5, lr=0.06, wd=0.50, no-clip) | `1,440 / 1,890 / 1,200` | **1,440** | 1,510.0 | **38.17 s** | `0/3` | `55.8` / `39.6%` |
-| 12 | **Ours** (`Cand A`: Go-MUON+PE5+Clip+log1p) | Locked Cand A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4 | `1,200 / 1,440 / 2,200` | **1,440** | 1,613.3 | **75.90 s** | `0/3` | `55.1` / `52.0%` |
+| 12 | **Ours** (`Cand A`: Go-MUON+PE5+Clip+log1p) | Selected A: Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip c=4 | `1,200 / 1,440 / 2,200` | **1,440** | 1,613.3 | **75.90 s** | `0/3` | `55.1` / `52.0%` |
 | 13 | Prior (`Jordan 2024 / Janati 2026`) | Baseline: Muon (PE5, lr=0.06, wd=0.25, no-clip) | `1,440 / 2,100 / 1,370` | **1,440** | 1,636.7 | **35.55 s** | `0/3` | `55.9` / `58.2%` |
 | 14 | **Ours** (`Cand A` no-clip alt: Go-MUON+PE5) | CandA Alt: Go-MUON (PE5, K=4, lr=0.04, wd=0.20, no-clip) | `1,030 / 1,520 / 1,590` | **1,520** | 1,380.0 | **76.84 s** | `0/3` | `54.8` / `55.0%` |
-| 15 | Control (Prior: Muon parity) | Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + CE on float64-cast logits | `2,050 / 2,600 / 2,200` | **2,200** | 2,283.3 | **58.69 s** | `0/3` | `47.0` / `—` |
-| 16 | Control (Prior: Muon parity) | Parity Ctrl: Muon (PE5, lr=0.04, wd=0.2) + log1p-CE | `2,200 / 3,050 / 2,150` | **2,200** | 2,466.7 | **62.22 s** | `0/3` | `48.3` / `—` |
+| 15 | Control (loss precision) | Precision control: Muon (PE5, lr=0.04, wd=0.2) + CE on float64-cast logits | `2,050 / 2,600 / 2,200` | **2,200** | 2,283.3 | **58.69 s** | `0/3` | `47.0` / `—` |
+| 16 | Control (loss precision) | Precision control: Muon (PE5, lr=0.04, wd=0.2) + log1p-CE | `2,200 / 3,050 / 2,150` | **2,200** | 2,466.7 | **62.22 s** | `0/3` | `48.3` / `—` |
 | 17 | Prior (`AdamW + Volchkov & Rivlin 2026`) | Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=2.0) | `3,900 / 2,800 / 2,350` | **2,800** | 3,016.7 | **36.03 s** | `0/3` | `2.1` / `99.9%` |
-| 18 | Prior (`Loshchilov 2019 / Nanda 2023`) | Baseline: AdamW (lr=3e-3, wd=2.0) | `9,650 / 2,850 / DNF` | **9,650** | unresolved | **unresolved** | `2/3` | `2.2` / `99.7%` |
+| 18 | AdamW (local settings) | Baseline: AdamW (lr=3e-3, wd=2.0) | `9,650 / 2,850 / DNF` | **9,650** | unresolved | **unresolved** | `2/3` | `2.2` / `99.7%` |
 | 19 | Prior (`AdamW + Volchkov & Rivlin 2026`) | Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=3.0) | `2,450 / DNF / DNF` | **DNF** | unresolved | **unresolved** | `2/3` | `1.4` / `—` |
-| 20 | Prior (`Loshchilov 2019 / Nanda 2023`) | Baseline: AdamW (lr=3e-3, wd=3.0) | `3,100 / DNF / DNF` | **DNF** | unresolved | **unresolved** | `2/3` | `1.6` / `—` |
+| 20 | AdamW (local settings) | Baseline: AdamW (lr=3e-3, wd=3.0) | `3,100 / DNF / DNF` | **DNF** | unresolved | **unresolved** | `2/3` | `1.6` / `—` |
 
-T_s99 is the start step of a sustained 99% interval. W_s99 is the recorded time to that step in seconds. DNF means no qualifying interval within budget. Step ranks use budget + 1 for DNF. The mean step and median time require all three observations. N_eff uses uncentered Fourier power. A dash for cfam means at least one seed lacks a class-centered addition-family power share.
+T_s99 is the start step of a sustained 99% interval. W_s99 is the recorded time to that step in seconds. DNF means no qualifying interval within budget. The order uses median step, number of seeds with a collapse, mean step and median training time. Non-finishers rank at budget + 1. The mean step and median time require all three observations. N_eff uses uncentered Fourier power. A dash for cfam means at least one seed lacks a class-centered addition-family power share.
 <!-- AUTO:STAGE3_3SEED_TABLE:END -->
 
 ## Stage 3 records
@@ -88,9 +88,9 @@ The [log inventory](../../generated/archive.md#replication-and-missing-evidence)
 | `S3-01_candB_muon_pe5_lr0.06_wd0.25_noclip_s101` | `stage3` | `1A` | mod_add_nanda (p=113, 30%) | CandB-Pool: Muon (PE5, lr=0.06, wd=0.25, no-clip) + log1p-CE | `101` | 40 | 1,300 | 1,440 | 1,440 | 31.49s / 35.55s | 0 | 99.07% | 100.00% | 25.51 |
 | `S3-01_candB_muon_pe5_lr0.06_wd0.25_ogiface_s101` | `stage3` | `1A` | mod_add_nanda (p=113, 30%) | CandB-Pool: Muon (PE5, lr=0.06, wd=0.25) + OrthoGrad-Interface + log1p-CE | `101` | 40 | 880 | 9,900 | DNF | 24.42s / DNF | 1 | 87.11% | 98.99% | 27.07 |
 | `S3-01_candB_muon_pe5_lr0.06_wd0.50_noclip_s101` | `stage3` | `1A` | mod_add_nanda (p=113, 30%) | CandB-Pool: Muon (PE5, lr=0.06, wd=0.50, no-clip) + log1p-CE | `101` | 50 | 1,300 | 1,440 | 1,440 | 34.65s / 38.17s | 0 | 99.04% | 99.72% | 26.40 |
-| `S3-01_candB_normuon_pe5_lr0.04_wd0.2_noclip_s101` | `stage3` | `1A` | mod_add_nanda (p=113, 30%) | CandB-Pool: NorMuon (PE5, lr=0.04, wd=0.2, no-clip) + log1p-CE | `101` | 90 | DNF | 7,100 | DNF | DNF / DNF | 6 | 81.72% | 97.93% | 28.48 |
-| `S3-01_candB_normuon_pe5_lr0.06_wd0.25_clip4_s101` | `stage3` | `1A` | mod_add_nanda (p=113, 30%) | CandB-Pool: NorMuon (PE5, lr=0.06, wd=0.25) + RowClip (c=4.0) + log1p-CE | `101` | 80 | DNF | 9,450 | DNF | DNF / DNF | 5 | 84.06% | 97.32% | 28.87 |
-| `S3-01_candB_normuon_pe5_lr0.06_wd0.25_noclip_s101` | `stage3` | `1A` | mod_add_nanda (p=113, 30%) | CandB-Pool: NorMuon (PE5, lr=0.06, wd=0.25, no-clip) + log1p-CE | `101` | 90 | DNF | 9,700 | DNF | DNF / DNF | 5 | 84.42% | 97.54% | 28.07 |
+| `S3-01_candB_normuon_pe5_lr0.04_wd0.2_noclip_s101` | `stage3` | `1A` | mod_add_nanda (p=113, 30%) | CandB-Pool: AdaptiveMuon (NorMuon run ID, PE5, lr=0.04, wd=0.2, no-clip) + log1p-CE | `101` | 90 | DNF | 7,100 | DNF | DNF / DNF | 6 | 81.72% | 97.93% | 28.48 |
+| `S3-01_candB_normuon_pe5_lr0.06_wd0.25_clip4_s101` | `stage3` | `1A` | mod_add_nanda (p=113, 30%) | CandB-Pool: AdaptiveMuon (NorMuon run ID, PE5, lr=0.06, wd=0.25) + RowClip (c=4.0) + log1p-CE | `101` | 80 | DNF | 9,450 | DNF | DNF / DNF | 5 | 84.06% | 97.32% | 28.87 |
+| `S3-01_candB_normuon_pe5_lr0.06_wd0.25_noclip_s101` | `stage3` | `1A` | mod_add_nanda (p=113, 30%) | CandB-Pool: AdaptiveMuon (NorMuon run ID, PE5, lr=0.06, wd=0.25, no-clip) + log1p-CE | `101` | 90 | DNF | 9,700 | DNF | DNF / DNF | 5 | 84.42% | 97.54% | 28.07 |
 | `S3-02_track1b_cmuon_harmonic_n1_s101` | `stage3` | `1B` | mod_add_nanda (p=113, 30%) | Track 1B: C-Muon (mask rescaled, decay unscaled) (PE5) + RowClip + Harmonic (n=1, Euclidean eval) | `101` | DNF | DNF | DNF | DNF | DNF / DNF | 0 | — | 25.13% | 30.83 |
 | `S3-02_track1b_cmuon_harmonic_n2_s101` | `stage3` | `1B` | mod_add_nanda (p=113, 30%) | Track 1B: C-Muon (mask rescaled, decay unscaled) (PE5) + RowClip + Harmonic (n=2, Euclidean eval) | `101` | 320 | 1,621 | 430 | DNF | 52.07s / DNF | 5 | 92.01% | 97.99% | 33.21 |
 | `S3-02_track1b_cmuon_r2g_s101` | `stage3` | `1B` | mod_add_nanda (p=113, 30%) | Track 1B: C-Muon (mask rescaled, decay unscaled) (PE5) + RowClip + R2G (a=0.08) | `101` | 110 | 460 | 740 | 1,610 | 13.57s / 46.92s | 0 | 98.72% | 99.81% | 30.87 |
@@ -159,7 +159,7 @@ The [log inventory](../../generated/archive.md#replication-and-missing-evidence)
 * **Candidate A.** The GO-MUON variant uses five Polar Express iterations, preconditioner refresh every four steps, rate 0.04, decay 0.25, momentum 0.8, row cap 4 and auxiliary AdamW at 0.004 with decay 0.8. The no-clip comparison also changes decay to 0.20. It cannot isolate clipping.
 * **References.** Retain Muon at 0.10 and 0.50, SOAP at 0.003 and 3, and clipped AdamW at 0.003 and 2 as competitive settings. Their respective budgets and seed outcomes are in the [configuration table](../../generated/configurations.md). Compare methods under common budgets before drawing conclusions.
 
-The same-seed GO-MUON SVD stock-loss run succeeded in Stage 2 and failed to sustain the target here. The [two records](../../generated/archive.md#replication-and-missing-evidence) establish non-replication. Numerical nondeterminism is a possibility, with no isolated cause. Alternative-loss comparisons must also distinguish Euclidean distance scores from ordinary dot-product logits.
+The same-seed GO-MUON SVD stock-loss run succeeded in Stage 2 and failed to sustain the target here. The [two records](../../generated/archive.md#replication-and-missing-evidence) establish non-replication. Numerical nondeterminism is a possibility, with no isolated cause. The [new CPU check of both Harmonic controls](../../reviews/method-fidelity.md) found identical terminal decisions under the original CPU calculation and direct distances. Only a new training comparison could establish the effect of this numerical change on the trajectory.
 
 ## Selected checkpoints
 

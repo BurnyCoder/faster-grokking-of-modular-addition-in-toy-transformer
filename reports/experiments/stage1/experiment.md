@@ -25,14 +25,14 @@ These are illustrative examples drawn from the same held-out split used for scre
 <!-- AUTO:STAGE1_SAMPLES:START -->
 | Input Prompt | Model Prediction | Ground Truth | Top-1 Prob | Match |
 | :--- | :---: | :---: | :---: | :---: |
-| `41 + 81 (mod 113)` | `9` | `9` | `1.0000` | OK |
-| `16 + 33 (mod 113)` | `49` | `49` | `1.0000` | OK |
-| `94 + 13 (mod 113)` | `107` | `107` | `1.0000` | OK |
-| `39 + 21 (mod 113)` | `60` | `60` | `1.0000` | OK |
-| `45 + 18 (mod 113)` | `63` | `63` | `1.0000` | OK |
-| `29 + 41 (mod 113)` | `70` | `70` | `1.0000` | OK |
+| `41 + 81 (mod 113)` | `9` | `9` | `>0.9999` | OK |
+| `16 + 33 (mod 113)` | `49` | `49` | `>0.9999` | OK |
+| `94 + 13 (mod 113)` | `107` | `107` | `>0.9999` | OK |
+| `39 + 21 (mod 113)` | `60` | `60` | `>0.9999` | OK |
+| `45 + 18 (mod 113)` | `63` | `63` | `>0.9999` | OK |
+| `29 + 41 (mod 113)` | `70` | `70` | `>0.9999` | OK |
 <!-- AUTO:STAGE1_SAMPLES:END -->
 
 ## Interpretation and resources
 
-The run reached 99% held-out accuracy and sustained 95%. It failed the sustained 99% criterion even without a recorded fall below 95% after crossing. Small dips suffice. A single trajectory cannot identify which design choice mattered. See the [metric definitions](../experiments.md#reading-the-results), [monitoring limitations](../../reviews/technical-audit.md) and [recorded resource use](../../generated/archive.md#recorded-resource-use).
+The run reached 99% held-out accuracy and sustained 95%. It failed the sustained 99% criterion even without a recorded fall below 95% after crossing. Small dips suffice. A single trajectory cannot identify which design choice mattered. See the [metric definitions](../experiments.md#reading-the-results), [monitoring limitations](../../reviews/monitoring-fidelity.md) and [recorded resource use](../../generated/archive.md#recorded-resource-use).

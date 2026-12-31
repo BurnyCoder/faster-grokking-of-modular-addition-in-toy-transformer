@@ -2,14 +2,14 @@
 
 [Raw records](../../../results/stage4/) · [Per-setting results](../../generated/configurations.md) · [Lessons](learnings.md) · [Technical review](../../reviews/technical-audit.md)
 
-The historical “Power 2L” models use a **local two-layer pre-normalization architecture**. Their attention residual adds the unnormalized input. [Grokfast](https://github.com/ironjr/grokfast/blob/93b2248e351d4bb9e4dda8ac32a6999b8970404b/main.py#L16-L40) adds a normalized input, and the [original OpenAI model](https://github.com/openai/grok/blob/main/grok/transformer.py#L187-L215) uses post-normalization. These experiments trained separate models from scratch for each task. They measure how well training recipes work after retuning, with no transfer of learned weights between tasks.
+The standard historical “Power 2L” models use a **local two-layer pre-normalization architecture**. Their attention residual adds the unnormalized input. [Grokfast](https://github.com/ironjr/grokfast/blob/93b2248e351d4bb9e4dda8ac32a6999b8970404b/main.py#L16-L40) adds a normalized input, and the [original OpenAI model](https://github.com/openai/grok/blob/3d64b1d8c1d595dd8ebdb7771998823f1b14c7b3/grok/transformer.py#L201-L236) uses post-normalization. These experiments trained separate models from scratch for each task. They measure how well training recipes work after retuning, with no transfer of learned weights between tasks.
 
 ![Screening results for the local two-layer model and initialization controls](../../../assets/stage4_generalization_controls.png)
 
 ## Recorded progress
 
 <!-- AUTO:STAGE4_PROGRESS:START -->
-These are results for the local pre-LayerNorm architecture. The initial evaluation split guided selection. The shorter follow-up and absence of independent confirmation limit all comparisons.
+The addition comparison below uses the local pre-LayerNorm model. The same held-out pairs guided selection and evaluation. The shorter follow-up and absence of independent confirmation limit all comparisons.
 <!-- AUTO:STAGE4_PROGRESS:END -->
 
 ## Addition modulo 97 · 50% training share, batch size 512
@@ -48,10 +48,10 @@ The first sweep and selected repeats used the local model without a prescribed i
 | mod_add_power · 50% · 1A | CandB: AngularMuown (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 / 102 / 103 | 270 / 250 / 290 | 6,000 + 5,000 | 270.0 | 12.80 | 0 | 0 |
 | mod_add_power · 50% · 1A | CandB: AngularMuown (PE5, lr=0.10, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 | 310 | 6,000 + 5,000 | 310.0 | 15.61 | 0 | 0 |
 | mod_add_power · 50% · 1A | CandB: AngularMuown (PE5, lr=0.10, wd=0.50, aux=4e-3, Nanda transfer) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 1 |
-| mod_add_power · 50% · 1A | CandB-RunnerUp: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | 101 | 1,700 | 6,000 + 5,000 | 1,700.0 | 78.04 | 0 | 0 |
-| mod_add_power · 50% · 1A | CandB-RunnerUp: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 / 102 / 103 | 890 / 1,030 / 1,480 | 6,000 + 5,000 | 1,133.3 | 42.20 | 0 | 0 |
-| mod_add_power · 50% · 1A | CandB-RunnerUp: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | 101 | 2,750 | 6,000 + 5,000 | 2,750.0 | 114.40 | 0 | 0 |
-| mod_add_power · 50% · 1A | CandB-RunnerUp: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 | 2,000 | 6,000 + 5,000 | 2,000.0 | 90.89 | 0 | 0 |
+| mod_add_power · 50% · 1A | Candidate B alternative: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | 101 | 1,700 | 6,000 + 5,000 | 1,700.0 | 78.04 | 0 | 0 |
+| mod_add_power · 50% · 1A | Candidate B alternative: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 / 102 / 103 | 890 / 1,030 / 1,480 | 6,000 + 5,000 | 1,133.3 | 42.20 | 0 | 0 |
+| mod_add_power · 50% · 1A | Candidate B alternative: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | 101 | 2,750 | 6,000 + 5,000 | 2,750.0 | 114.40 | 0 | 0 |
+| mod_add_power · 50% · 1A | Candidate B alternative: C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | 101 | 2,000 | 6,000 + 5,000 | 2,000.0 | 90.89 | 0 | 0 |
 | mod_add_power · 50% · 1A | AdamW (lr=1e-3, wd=0.1) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 0 |
 | mod_add_power · 50% · 1A | AdamW (lr=1e-3, wd=0.3) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 1 |
 | mod_add_power · 50% · 1A | AdamW (lr=1e-3, wd=0.5) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 1 |
@@ -69,12 +69,12 @@ This subset is incomplete. AdamW has an additional seed relative to the other en
 <!-- AUTO:STAGE4_POWER30_TABLE:START -->
 | Task · train share · track | Setting | Seeds | Sustained steps | Budget + window | Restricted mean | Median seconds¹ | DNF | Runs with collapse |
 |---|---|---|---|---:|---:|---:|---:|---:|
-| mod_add_power · 30% · 1A | Power2L 30% BS=512: AdamW (lr=1e-3, wd=1.0) + log1p-CE | 101 / 102 / 103 | DNF / DNF / DNF | 10,000 + 5,000 | 10,000.0 | — | 3 | 3 |
-| mod_add_power · 30% · 1A | Power2L 30% BS=512: Lion + RowClip (c=1.75, lr=1e-3, wd=0.1, init=None) + log1p-CE | 101 / 102 | 9,100 / DNF | 10,000 + 5,000 | 9,550.0 | — | 1 | 0 |
-| mod_add_power · 30% · 1A | Power2L 30% BS=512: Muon (PE5, lr=0.03, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 | 4,950 / DNF | 10,000 + 5,000 | 7,475.0 | — | 1 | 0 |
-| mod_add_power · 30% · 1A | Power2L 30% BS=512: CandA Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip (c=1.75) + log1p-CE | 101 / 102 | 5,150 / 4,100 | 10,000 + 5,000 | 4,625.0 | 393.49 | 0 | 1 |
-| mod_add_power · 30% · 1A | Power2L 30% BS=512: CandB AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 | 1,520 / 1,130 | 10,000 + 5,000 | 1,325.0 | 56.87 | 0 | 0 |
-| mod_add_power · 30% · 1A | Power2L 30% BS=512: CandB-RunnerUp C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25) + log1p-CE | 101 / 102 | DNF / DNF | 10,000 + 5,000 | 10,000.0 | — | 2 | 1 |
+| mod_add_power · 30% · 1A | Local two-layer model 30% BS=512: AdamW (lr=1e-3, wd=1.0) + log1p-CE | 101 / 102 / 103 | DNF / DNF / DNF | 10,000 + 5,000 | 10,000.0 | — | 3 | 3 |
+| mod_add_power · 30% · 1A | Local two-layer model 30% BS=512: Lion + RowClip (c=1.75, lr=1e-3, wd=0.1, init=None) + log1p-CE | 101 / 102 | 9,100 / DNF | 10,000 + 5,000 | 9,550.0 | — | 1 | 0 |
+| mod_add_power · 30% · 1A | Local two-layer model 30% BS=512: Muon (PE5, lr=0.03, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 | 4,950 / DNF | 10,000 + 5,000 | 7,475.0 | — | 1 | 0 |
+| mod_add_power · 30% · 1A | Local two-layer model 30% BS=512: CandA Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip (c=1.75) + log1p-CE | 101 / 102 | 5,150 / 4,100 | 10,000 + 5,000 | 4,625.0 | 393.49 | 0 | 1 |
+| mod_add_power · 30% · 1A | Local two-layer model 30% BS=512: CandB AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 | 1,520 / 1,130 | 10,000 + 5,000 | 1,325.0 | 56.87 | 0 | 0 |
+| mod_add_power · 30% · 1A | Local two-layer model 30% BS=512: Candidate B alternative C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25) + log1p-CE | 101 / 102 | DNF / DNF | 10,000 + 5,000 | 10,000.0 | — | 2 | 1 |
 
 ¹ Seconds to the qualifying start are summarized only for groups in which every run qualified. DNF means no recorded sustained crossing within budget. Restricted means count such runs at the search deadline. Repeated settings on one seed do not give independent samples.
 <!-- AUTO:STAGE4_POWER30_TABLE:END -->
@@ -91,14 +91,14 @@ With nonzero divisor $b$, the answer is $a b^{-1}\bmod 97$. Swapping arguments c
 | mod_div_power · 50% · control | Mod-Div p=97: Muon (PE5, lr=0.03, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 / 103 | 600 / 900 / 760 | 10,000 + 5,000 | 753.3 | 26.81 | 0 | 0 |
 | mod_div_power · 50% · control | Mod-Div p=97: CandA Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip (c=1.75) + log1p-CE | 101 / 102 / 103 | 170 / 1,650 / 190 | 10,000 + 5,000 | 670.0 | 16.82 | 0 | 0 |
 | mod_div_power · 50% · control | Mod-Div p=97: CandB AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 / 103 | 370 / 380 / 380 | 10,000 + 5,000 | 376.7 | 16.86 | 0 | 0 |
-| mod_div_power · 50% · control | Mod-Div p=97: CandB-RunnerUp C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25) + log1p-CE | 101 / 102 / 103 | 500 / DNF / DNF | 10,000 + 5,000 | 6,833.3 | — | 2 | 1 |
+| mod_div_power · 50% · control | Mod-Div p=97: Candidate B alternative C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25) + log1p-CE | 101 / 102 / 103 | 500 / DNF / DNF | 10,000 + 5,000 | 6,833.3 | — | 2 | 1 |
 
 ¹ Seconds to the qualifying start are summarized only for groups in which every run qualified. DNF means no recorded sustained crossing within budget. Restricted means count such runs at the search deadline. Repeated settings on one seed do not give independent samples.
 <!-- AUTO:STAGE4_MODDIV_TABLE:END -->
 
 ## Permutation composition
 
-For permutations $a,b\in S_5$ the label indexes $b\circ a$, meaning apply $a$ first. Historical examples printed the opposite order. The integer targets follow the [reference dataset](https://github.com/NiftyliuS/cliptogrok/blob/ae365513f6c4795dc1c8adf2815314b48e5d6832/datasets.py#L38-L53). The rigid spherical control sometimes qualified, so a universal failure claim is unsupported.
+For permutations $a,b\in S_5$ the label indexes $b\circ a$, meaning apply $a$ first. Historical examples printed the opposite order. The integer targets follow the [reference dataset](https://github.com/NiftyliuS/cliptogrok/blob/ae365513f6c4795dc1c8adf2815314b48e5d6832/datasets.py#L38-L53). The separate spherical control replaces LayerNorm with a different normalization scheme and sometimes qualified, so a universal failure claim is unsupported.
 
 <!-- AUTO:STAGE4_S5_TABLE:START -->
 | Task · train share · track | Setting | Seeds | Sustained steps | Budget + window | Restricted mean | Median seconds¹ | DNF | Runs with collapse |
@@ -108,7 +108,7 @@ For permutations $a,b\in S_5$ the label indexes $b\circ a$, meaning apply $a$ fi
 | s5_power · 50% · control | S5: Muon (PE5, lr=0.03, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 / 103 | 2,250 / 2,400 / 2,200 | 15,000 + 5,000 | 2,283.3 | 80.06 | 0 | 0 |
 | s5_power · 50% · control | S5: CandA Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip (c=1.75) + log1p-CE | 101 / 102 / 103 | 340 / 1,270 / 400 | 15,000 + 5,000 | 670.0 | 36.48 | 0 | 0 |
 | s5_power · 50% · control | S5: CandB AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3) + log1p-CE | 101 / 102 / 103 | 580 / 430 / 550 | 15,000 + 5,000 | 520.0 | 25.84 | 0 | 0 |
-| s5_power · 50% · control | S5: CandB-RunnerUp C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25) + log1p-CE | 101 / 102 / 103 | 1,470 / 1,850 / 10,300 | 15,000 + 5,000 | 4,540.0 | 71.48 | 0 | 0 |
+| s5_power · 50% · control | S5: Candidate B alternative C-Muon (mask rescaled, decay unscaled) (PE5, lr=0.03, wd=0.25) + log1p-CE | 101 / 102 / 103 | 1,470 / 1,850 / 10,300 | 15,000 + 5,000 | 4,540.0 | 71.48 | 0 | 0 |
 | s5_power · 50% · 2 | S5 Control (Track 2 Rigid Spherical): AdamW (lr=1e-3, wd=0) + log1p-CE | 101 / 102 / 103 | 3,350 / DNF / DNF | 15,000 + 5,000 | 11,116.7 | — | 2 | 0 |
 
 ¹ Seconds to the qualifying start are summarized only for groups in which every run qualified. DNF means no recorded sustained crossing within budget. Restricted means count such runs at the search deadline. Repeated settings on one seed do not give independent samples.
@@ -130,7 +130,7 @@ Track 2A projects selected weights to a sphere of radius 1.75 on the local two-l
 | mod_add_nanda · 30% · 2 | Track 2B (1/16+NormReadout): AdamW (lr=1e-3, wd=0.0) + log1p-CE | 101 / 102 / 103 | 210 / 190 / 180 | 6,000 + 5,000 | 193.3 | 2.43 | 0 | 0 |
 | mod_add_nanda · 30% · 2 | Track 2B (1/16+NormReadout): AdamW (lr=3e-3, wd=1.0) + log1p-CE | 101 / 102 / 103 | DNF / DNF / DNF | 6,000 + 5,000 | 6,000.0 | — | 3 | 3 |
 | mod_add_nanda · 30% · 2 | Track 2B (1/16+NormReadout): CandB AngularMuown (PE5, lr=0.10, wd=0.50) + log1p-CE | 101 / 102 / 103 | DNF / DNF / DNF | 6,000 + 5,000 | 6,000.0 | — | 3 | 3 |
-| mod_add_nanda · 30% · 2 | Track 2B (1/16+NormReadout): CandB-RunnerUp C-Muon (PE5, lr=0.06, wd=0.50) + log1p-CE | 101 / 102 / 103 | 90 / 80 / 90 | 6,000 + 5,000 | 86.7 | 2.82 | 0 | 0 |
+| mod_add_nanda · 30% · 2 | Track 2B (1/16+NormReadout): Candidate B alternative C-Muon (PE5, lr=0.06, wd=0.50) + log1p-CE | 101 / 102 / 103 | 90 / 80 / 90 | 6,000 + 5,000 | 86.7 | 2.82 | 0 | 0 |
 | mod_add_nanda · 30% · 2 | Track 2B (1/16+NormReadout): Muon (PE5, lr=0.10, wd=0.50) + log1p-CE | 101 / 102 / 103 | 60 / 60 / 60 | 6,000 + 5,000 | 60.0 | 1.69 | 0 | 0 |
 
 ¹ Seconds to the qualifying start are summarized only for groups in which every run qualified. DNF means no recorded sustained crossing within budget. Restricted means count such runs at the search deadline. Repeated settings on one seed do not give independent samples.
@@ -138,6 +138,6 @@ Track 2A projects selected weights to a sphere of radius 1.75 on the local two-l
 
 ## Handoff for missing runs
 
-The [stage registry](../../../scripts/run_stage.py) names the remaining historical batch `stage4b2_power_30_and_fullbatch`. Its original invocation was `uv run python scripts/run_stage.py --stage stage4b2_power_30_and_fullbatch`. It skips existing IDs. The outstanding 30% minibatch cells and the separate 50% full-batch sweep are listed in the [run plan](../../runs.md).
+The [stage registry](../../../scripts/run_stage.py) names the remaining historical batch `stage4b2_power_30_and_fullbatch`. Its original invocation was `uv run python scripts/run_stage.py --stage stage4b2_power_30_and_fullbatch`. This historical command skips existing results. The [current runner](../../../docs/reproduction.md) requires a separate `--output-root` for new runs using this grid. The outstanding 30% minibatch cells and the separate 50% full-batch sweep are listed in the [run plan](../../runs.md).
 
-The trainer's monitoring policy has changed. Use fresh IDs and compare complete matched groups under one version. A separate upstream-reproduction experiment must also match architecture, initializations, clipping scope and training settings. Keep the saved local results intact. The random orthogonal update control is in the [configuration inventory](../../generated/configurations.md). Failure under this intervention only constrains that intervention.
+The [new monitoring policy](../../reviews/monitoring-fidelity.md) covers training drops omitted from the original minibatch schedule. Use fresh IDs and compare complete matched groups under one version. A separate upstream-reproduction experiment must also match architecture, initializations, clipping scope and training settings. Keep the saved local results intact. The random orthogonal update control is in the [configuration inventory](../../generated/configurations.md). Failure under this intervention only constrains that intervention.

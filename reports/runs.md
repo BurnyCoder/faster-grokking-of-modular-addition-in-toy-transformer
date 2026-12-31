@@ -4,7 +4,7 @@ The [archive checks](generated/archive.md) give the recorded run and evaluation 
 
 ## Recorded screening
 
-Budgets below are planned search updates plus required follow-up. Some runs stopped once a complete qualifying window was observed. A first crossing is distinct from a sustained start. Unobserved dips cannot be reconstructed. Training counters exclude separate evaluation and diagnostic work. See the [metric definitions](experiments/experiments.md#reading-the-results) and [monitoring review](reviews/technical-audit.md).
+Budgets below are planned search updates plus required follow-up. Some runs stopped once a complete qualifying window was observed. A first crossing is distinct from a sustained start. Unobserved dips cannot be reconstructed. Training counters exclude separate evaluation and diagnostic work. See the [metric definitions](experiments/experiments.md#reading-the-results) and [monitoring review](reviews/monitoring-fidelity.md), [verification times](generated/verification.md) and [decision by hypothesis](reviews/record-verification.md#registered-questions).
 
 **One-layer addition** uses a bias-free ReLU transformer without layer normalization, modulus 113, a 30% ordered-pair training split and full-batch updates. **Two-layer addition** uses the local pre-normalization GELU transformer and modulus 97. Track 1A uses ordinary cross-entropy, usually the stable `log1p` formulation. Track 1B changes the objective or representation penalty. Track 2 changes initialization or readout. The [stage registry](../scripts/run_stage.py) specifies the planned cells. Archived JSON records determine the actual settings.
 
@@ -28,6 +28,8 @@ For `stage4b2_power_30_and_fullbatch`, compare the [registry](../scripts/run_sta
 The corrected monitoring policy changes when transient failures can be detected. Give any new experiment a fresh ID. Rerun complete paired groups under the same policy for inference. Preserve the local two-layer architecture for a local replication. A separate Grokfast-style block comparison can use `model.power_architecture="grokfast"`. For the two-table scaling replication use `model.scale_readout_with_embeddings=false` alongside the intended embedding scale and readout. Match the clipping set and initialization across compared arms. These options alone do not reproduce an external paper. See the [technical handoff](reviews/technical-audit.md).
 
 ## Future experiments
+
+Use the [retraining handoff](reviews/record-verification.md#handoff-for-retraining) before running any cells. The [current training loop](../src/fastgrok/trainer.py) measures full training accuracy after each update and continues past the first verified interval. Its follow-up and timing differ from the screening runs. Use a separate output root and version the full comparison.
 
 The following rows retain the proposed schedule from the [study protocol](preregistration.md) and [historical matrix](https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer/blob/6e787db2fc44dc035f4628dce78a4bab738daaf8/reports/runs.md). No row is an archived result. Freeze exact configurations, run order, eligibility criteria and hardware before executing.
 

@@ -10,6 +10,8 @@ The completed run reached the threshold but small subsequent shortfalls prevente
 
 ## Precision and measurement
 
+The pilot summary paired a gradient left by the last update with the updated weights. Use the pre-update gradient and weights in the final diagnostic row to interpret their cosine. The [code and record comparison](../../reviews/monitoring-fidelity.md) explains the discrepancy.
+
 The [optimizer](../../../src/fastgrok/optimizers.py) forms scale-normalized Gram matrices in float32, then uses float64 for shrinkage and batched eigendecomposition. The explicit state loader preserves the double-precision running factor. Casting after matrix multiplication cannot recover rounding in the product. Small eigenproblems can move to CPU. A formal comparison requires matching the numerical path, accounting for transfers and recording repeated timings. Earlier informal timing ratios lack a reproducible benchmark.
 
 The [cross-entropy implementation](../../../src/fastgrok/losses.py) protects small loss values from cancellation. Rounded stock-loss diagnostics on a training subset do not measure the update actually made by this run. Compare stock and stable gradients on identical saved logits against a higher-precision reference before attributing late dips to precision.
