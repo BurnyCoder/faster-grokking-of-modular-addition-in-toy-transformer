@@ -38,3 +38,15 @@ def test_card_describes_clock_and_actual_mask_scaling():
     assert "mask rescaled" in card
     assert "through verification" in card
     assert "Wall-Clock to Sustained" not in card
+
+
+def test_late_crossing_is_explained_on_the_checkpoint_card():
+    import json
+    from pathlib import Path
+    from scripts.upload_hf import build_model_card
+
+    path = next(Path("results/stage2").glob("S2-02_lion_rowclip*wd0.1_s101.json"))
+    card = build_model_card(json.loads(path.read_bytes()), "example")
+    assert "outside budget at 12,350" in card
+    assert "No qualifying interval" in card
+    assert "`None`" not in card

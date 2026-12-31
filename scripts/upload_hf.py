@@ -45,6 +45,16 @@ def build_model_card(summary: dict[str, Any], repo_id: str) -> str:
     )
     repo = "https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer"
     training = cfg["train"]
+
+    def first_held_out(percent: int) -> str:
+        """Explain a missing in-budget crossing even when the final model scores well."""
+        first = stab[f"t_first_{percent}"]
+        if first is not None:
+            return f"{first:,}"
+        late = next((v["step"] for v in summary["eval_history"]
+                     if v["step"] > training["search_budget"] and v["test_acc"] >= percent / 100), None)
+        return "never observed" if late is None else f"outside budget at {late:,}"
+
     low = [v["test_acc"] < .95 for v in summary["eval_history"] if stab["t_first_99"] is not None and v["step"] >= stab["t_first_99"]]
     episodes = sum(x and (i == 0 or not low[i-1]) for i,x in enumerate(low))
     if cfg["model"]["name"] == "power_2l":
@@ -102,7 +112,7 @@ This is a screening checkpoint for research on small algorithmic tasks. It predi
 - **Loss:** `{cfg['loss']['name']}`
 - **Seed:** `{cfg['train']['seed']}`
 - **T_train99:** `{stab['t_train_99']}`
-- **T_first95 / T_first99:** `{stab['t_first_95']}` / `{stab['t_first_99']}`
+- **T_first95 / T_first99:** `{first_held_out(95)}` / `{first_held_out(99)}`
 - **T_sustained95 / T_sustained99:** `{t95_str}` / `{t99_str}`
 - **Recorded training time to start of sustained 95% / 99%:** `{w95_str}` / `{w99_str}` (run average `{summary['ms_per_step']:.3f}` ms/step)
 - **Training counter through verification of 99%:** {verification}
@@ -110,7 +120,7 @@ This is a screening checkpoint for research on small algorithmic tasks. It predi
 - **Evaluations below 95% after first 99%:** {sum(low)} in {episodes} consecutive episodes (minimum accuracy {min_post_str})
 - **Final Train / Test Accuracy:** `{100.0 * stab['final_train_acc']:.2f}%` / `{100.0 * stab['final_test_acc']:.2f}%`
 
-T denotes an update index. First crossings and sustained starts must occur by update {training['search_budget']:,}. A sustained event meets the threshold at every recorded evaluation for {training['stability_horizon']:,} more updates. DNF means no qualifying window. The counters exclude separate evaluation and diagnostic work. The historical [monitoring schedule]({repo}/blob/main/reports/generated/monitoring.md) could miss transient dips. The final model can differ from the model at the crossing.
+T denotes an update index. T_train99 covers all recorded training evaluations. Eligible first held-out crossings and sustained starts must occur by update {training['search_budget']:,}. A sustained event meets the threshold at every recorded evaluation for {training['stability_horizon']:,} more updates. DNF means no qualifying window. Drops are counted only after an eligible 99% crossing. The counters exclude separate evaluation and diagnostic work. The historical [monitoring schedule]({repo}/blob/main/reports/generated/monitoring.md) could miss transient dips. The final model can differ from the model at the crossing.
 
 Use the [local dashboard]({repo}/blob/main/docs/reproduction.md) with the matching weights and metadata. The score below is the archived top softmax score, without calibration.
 

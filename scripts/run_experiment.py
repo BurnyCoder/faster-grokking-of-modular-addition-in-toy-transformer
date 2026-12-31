@@ -35,7 +35,7 @@ def main() -> None:
     print(
         f"[{summary['run_id']}] {summary['method_label']} | "
         f"T_sust99={stab['t_sustained_99']} T_first99={stab['t_first_99']} "
-        f"W_sust99={stab['w_sustained_99']} collapses={stab['collapse_count_after_99']} "
+        f"W_sust99={stab['w_sustained_99']} low_evaluations={stab['collapse_count_after_99']} "
         f"ms/step={summary['ms_per_step']:.3f}"
     )
 

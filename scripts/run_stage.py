@@ -4177,7 +4177,7 @@ def run_stage(
             f"[{idx}/{len(configs)}] DONE {summary['run_id']} | "
             f"T_tr99={stab['t_train_99']} T_f99={stab['t_first_99']} "
             f"T_s99={stab['t_sustained_99']} W_s99={w_str} "
-            f"collapses={stab['collapse_count_after_99']} ms/step={summary['ms_per_step']:.3f} "
+            f"low_evaluations={stab['collapse_count_after_99']} ms/step={summary['ms_per_step']:.3f} "
             f"steps={summary['steps_executed']}",
             flush=True,
         )
