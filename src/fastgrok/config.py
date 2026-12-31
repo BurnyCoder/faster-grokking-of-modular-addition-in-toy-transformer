@@ -3,9 +3,9 @@
 Global context:
     Centralizes all hyperparameters for tasks, architectures, losses, optimizers,
     and stability-aware evaluation protocols specified in `reports/preregistration.md`.
-    Disables TF32 globally (following Hampton et al., 2026, arXiv:2611.03156 §S6.1)
-    so 10-bit TF32 mantissa truncation on Blackwell/Ampere GPUs never corrupts
-    float32 cross-entropy collapse experiments.
+    For CUDA, requests highest float32 matmul precision and disables cuDNN TF32.
+    These settings alone do not ensure reproducible reductions or gradients.
+    https://docs.pytorch.org/docs/2.11/notes/numerical_accuracy.html
 """
 
 from __future__ import annotations
@@ -23,8 +23,7 @@ import numpy as np
 import torch
 from dotenv import load_dotenv
 
-# On Windows without MSVC (`cl`), disable Dynamo Inductor compilation only when
-# invoking third-party modules decorated with `@torch.compile` (e.g., EO SOAP).
+# On Windows without MSVC, disable Dynamo for this process, including EO SOAP.
 HAS_WINDOWS_CL = (os.name != "nt") or (shutil.which("cl") is not None)
 if not HAS_WINDOWS_CL:
     torch._dynamo.config.disable = True
@@ -86,7 +85,7 @@ class ModelConfig:
     num_heads: int = 4
     num_layers: int = 1
     d_mlp: int = 512
-    mlp_bias: bool = False  # False = Janati 226,048 params; True = Nanda App. A 226,688
+    mlp_bias: bool = False  # In the one-layer model only. See https://arxiv.org/pdf/2608.07436 Appendix A.
     # Track 2 controlled initialization & geometry flags (all disabled in Track 1A)
     init_embed_scale: float = 1.0  # 1/16 = 0.0625 for Hampton et al. 2611.03156 Track 2
     init_sphere_norm: Optional[float] = None  # cliptogrok project_to_sphere (Track 2 ONLY)
@@ -116,10 +115,10 @@ class OptimizerConfig:
     name: OptimizerName = "go_muon"
     lr: float = 0.05  # Primary (2D matrix or global) learning rate
     aux_lr: float = 1e-3  # Auxiliary AdamW lr for embeddings/readout/1D params
-    weight_decay: float = 0.0  # Matrix / global decoupled weight decay
+    weight_decay: float = 0.0  # Interpretation depends on optimizer, e.g. SGD uses an L2 penalty.
     aux_weight_decay: float = 1.0  # Auxiliary AdamW decoupled weight decay
     beta1: float = 0.9
-    beta2: float = 0.98  # Locked to Power/Nanda 0.98 (Review #1 R2)
+    beta2: float = 0.98  # Configurable second coefficient, including for auxiliary AdamW.
     momentum: float = 0.95  # Muon/Go-MUON momentum (Go-MUON default 0.8 via preset)
     nesterov: bool = True
     warmup_steps: int = 10
@@ -127,7 +126,7 @@ class OptimizerConfig:
     polar_method: Literal["polar_express", "ns5", "svd"] = "polar_express"
     polar_steps: int = 5
     polar_dtype: Literal["float32", "bfloat16"] = "float32"
-    spectral_scale: bool = True  # False = Wang 2607.20512 Lean5
+    spectral_scale: bool = True  # Optional aspect factor in Muon, NorMuon, C-Muon and GO-MUON.
     apply_spectral_to_embed_head: bool = False
     # Go-MUON Kronecker curvature parameters (Che 2026 arXiv:2608.09763)
     kfac_refresh_k: int = 4
@@ -140,7 +139,7 @@ class OptimizerConfig:
     hyperball_radius: Optional[float] = None
     # Composable interventions (strictly toggled for clean causal ablations)
     row_clip_max_norm: Optional[float] = None  # Post-step per-row L2 clip (init_norm=None in Track 1A)
-    row_clip_1d: bool = False  # False in Track 1A (preserves 1D LayerNorm); True for Track 2 cliptogrok
+    row_clip_1d: bool = False  # Include 1D gains and biases when enabled. Position tables still excluded.
     use_orthograd_interface: bool = False  # OrthoGrad on embeddings & readout only
     use_grokfast_ema: bool = False
     grokfast_alpha: float = 0.98
@@ -174,7 +173,7 @@ class TrainConfig:
 
     @property
     def total_budget(self) -> int:
-        """Total steps executed = search_budget + stability_horizon (no truncation loophole)."""
+        """Scheduled updates, including follow-up. Numerical failures stop a run early."""
         return self.search_budget + self.stability_horizon
 
 
@@ -185,7 +184,7 @@ class ExperimentConfig:
     run_id: str = "S1-01"
     stage: str = "stage1"
     track: Literal["1A", "1B", "2", "control", "ablation"] = "1A"
-    method_label: str = "Go-MUON (PolarExp) + RowClip"
+    method_label: str = ""  # Optional display name. The optimizer configuration defines the method.
     notes: str = ""
     task: TaskConfig = field(default_factory=TaskConfig)
     model: ModelConfig = field(default_factory=ModelConfig)

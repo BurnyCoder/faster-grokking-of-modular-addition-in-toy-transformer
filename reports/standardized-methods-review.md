@@ -6,7 +6,7 @@ This guide distinguishes conventions in the literature, the project's [registere
 
 [Power et al.](https://arxiv.org/pdf/2201.02177#page=2) describe grokking as generalization after substantial overfitting. A small number of updates to high held-out accuracy may instead reflect rapid learning with little delay. Check both train and held-out trajectories. Calling every threshold crossing a grokking event would obscure the distinction.
 
-The [data builder](../src/fastgrok/data.py) shuffles the complete ordered-pair table with a dedicated split generator. It allocates $\lfloor fN\rfloor$ of the $N$ rows to training, with training fraction $f$, and uses the rest for evaluation. Each operand has its own token identity. The [models](../src/fastgrok/models.py) read the final prompt position. The answer is a class label outside the prompt. The specifications below describe this project's variants.
+The [data builder](../src/fastgrok/data.py) shuffles the complete ordered-pair table with a dedicated split generator. It allocates $\lfloor fN\rfloor$ of the $N$ rows to training, with training fraction $f$, and uses the rest for evaluation. Both operand positions share one vocabulary. The [models](../src/fastgrok/models.py) read the final prompt position. The answer is a class label outside the prompt. The specifications below describe this project's variants.
 
 | Task | Inputs and answer | Distinctions that matter |
 |---|---|---|
@@ -31,7 +31,7 @@ $$L(z,y)=\operatorname{softplus}\left(\operatorname{logsumexp}_{j\ne y}(z_j-z_y)
 
 This follows by factoring out the correct-class exponential. In real arithmetic the logit gradients sum to zero. Rounding the correct-class probability to one can erase its derivative while other derivatives remain nonzero. This is different from underflow of an exponential. The threshold depends on the dtype, reductions and other logits. [Barron et al., Eq. 6](https://arxiv.org/pdf/2610.31642), [Janati et al., Appendix J](https://arxiv.org/pdf/2608.07436) and [Prieto et al.](https://arxiv.org/pdf/2501.04697) motivate precision checks. Float64 is a higher-precision comparison, still subject to rounding.
 
-Use the [implemented objective and decoder](../src/fastgrok/losses.py) when interpreting outputs. StableMax changes normalization. Harmonic loss ranks classes using distances. R2G changes the training objective. Cross-entropy computed on diagnostic logits need not be the objective used for training. State whether a zero-sum check concerns stock cross-entropy on detached scores or the actual gradient used by an optimizer.
+Use the [implemented objective and decoder](../src/fastgrok/losses.py) when interpreting outputs. [StableMax](https://arxiv.org/pdf/2501.04697#page=5) normalizes positive piecewise scores. A shift shared by all raw logits can change these probabilities even though it preserves softmax probabilities. [Harmonic loss](https://arxiv.org/pdf/2502.01628#page=3) uses inverse powers of Euclidean distances. The implementation floors small distances. The [CPU check](reviews/method-fidelity.md) tests sensitivity to distance arithmetic. [R2G](https://arxiv.org/pdf/2612.26251#page=6) adds a representation penalty. Cross-entropy on diagnostic logits need not equal the training objective. State whether a zero-sum check concerns stock cross-entropy on detached scores or the gradient used by an optimizer.
 
 ## Events, windows and timing
 

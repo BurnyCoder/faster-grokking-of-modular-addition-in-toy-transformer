@@ -30,7 +30,8 @@ def gradfilter_ma(
         Maintains a per-parameter FIFO queue of past gradients of length `window_size`
         and adds `lamb * mean(queue)` to the current gradient once warmed up.
     Global context:
-        Matches `ironjr/grokfast/grokfast.py::gradfilter_ma` (Algorithm 1, arXiv:2405.20233).
+        Adapts `ironjr/grokfast/grokfast.py::gradfilter_ma`. Here the trigger
+        suppresses filtering even when warmup is disabled.
     """
     # Allocate per-parameter FIFO deques on the first training iteration.
     if grads is None:

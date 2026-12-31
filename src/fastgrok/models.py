@@ -7,12 +7,11 @@ Global context:
          arXiv:2608.07436 / `Na00s/muon-grokking`, inspired by Nanda et al. 2023).
       2. `PowerTransformer`: 2-layer Pre-LN causal GELU decoder (422,784 params for
          p=97). Its attention residual differs from both the original post-LN
-         Power model and the Grokfast block. See reports/reviews/technical-audit.md.
+         Power model and the Grokfast block. See reports/reviews/method-fidelity.md.
 """
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from typing import Optional
 
@@ -38,16 +37,16 @@ class ForwardAux:
 
 
 class CausalSelfAttention(nn.Module):
-    """Multi-head causal self-attention using fused PyTorch SDPA.
+    """Multi-head causal self-attention using PyTorch SDPA.
 
     Local explanation:
         Projects input `(B, T, C)` via fused `qkv_proj` into `(q, k, v)`, runs causal
         scaled dot-product attention (`F.scaled_dot_product_attention(..., is_causal=True)`),
         and applies `out_proj`. Exposes `v` on request for R2G repulsion loss.
     Global context:
-        Using `F.scaled_dot_product_attention` eliminates per-step mask allocation
-        found in `ironjr/grokfast` and `NiftyliuS/cliptogrok`. Backend-specific
-        rounding can differ from explicit masked softmax attention.
+        The layer passes a causal flag. PyTorch selects a backend, so allocations
+        and rounding can differ from explicit masked softmax attention.
+        https://docs.pytorch.org/docs/2.11/generated/torch.nn.functional.scaled_dot_product_attention.html
     """
 
     def __init__(self, d_model: int, num_heads: int, bias: bool = False, mha_init: bool = False) -> None:
@@ -82,7 +81,7 @@ class CausalSelfAttention(nn.Module):
         q = q.view(B, T, self.num_heads, self.head_dim).transpose(1, 2)
         k = k.view(B, T, self.num_heads, self.head_dim).transpose(1, 2)
         v_h = v.view(B, T, self.num_heads, self.head_dim).transpose(1, 2)
-        # Fused causal attention (PyTorch 2.x SDPA: zero mask tensor allocation per step).
+        # Causal attention restricts each query to its own and earlier positions.
         attn_out = F.scaled_dot_product_attention(q, k, v_h, is_causal=True)
         attn_out = attn_out.transpose(1, 2).contiguous().view(B, T, C)
         return self.out_proj(attn_out), v_flat
@@ -128,7 +127,7 @@ class NandaTransformer(nn.Module):
     Global context:
         With `d_model=128, num_heads=4, num_layers=1, d_mlp=512, mlp_bias=False`,
         `vocab_size=114, num_classes=113, seq_len=3`, total parameter count is exactly
-        226,048 matching Janati et al. (2026, arXiv:2608.07436 Table 1).
+        226,048 matching Janati et al. (https://arxiv.org/pdf/2608.07436 Appendix A).
     """
 
     def __init__(
@@ -182,7 +181,7 @@ class NandaTransformer(nn.Module):
         # Read out final token position (the '=' token).
         final_h = h[:, -1, :]
         if self.cfg.normalized_readout:
-            # Track 2 cosine readout: tau * Pi_S(h) @ Pi_S(W_U)^T (2603.05228 Eq. 5).
+            # Cosine readout follows the unnumbered logits equation after Yıldırım Eq. 5.
             h_norm = _unit_sphere_project(final_h)
             w_norm = _unit_sphere_project(self.unembed.weight)
             logits = self.cfg.readout_tau * F.linear(h_norm, w_norm)
@@ -235,7 +234,7 @@ class PowerBlock(nn.Module):
             x = _unit_sphere_project(x + m)
             return x, v_flat
         assert self.ln_1 is not None and self.ln_2 is not None
-        # https://github.com/ironjr/grokfast/blob/main/main.py#L35-L40
+        # https://github.com/ironjr/grokfast/blob/93b2248e351d4bb9e4dda8ac32a6999b8970404b/main.py#L38-L42
         h = self.ln_1(x)
         a, v_flat = self.attn(h, return_v=return_v)
         x = (h if self.grokfast else x) + a
@@ -248,7 +247,7 @@ class PowerTransformer(nn.Module):
 
     Global context:
         With `d_model=128, num_layers=2, num_heads=4, d_mlp=512, vocab=99, num_classes=99,
-        seq_len=5 (prompt 4)`, parameter count is exact 422,784 matching `ironjr/grokfast`
+        seq_len=4 (five stored positions)` and LayerNorm, parameter count is 422,784 matching `ironjr/grokfast`
         and `NiftyliuS/cliptogrok` (noting position_embeddings allocates 5 positions).
     """
 
@@ -330,13 +329,13 @@ def build_model(
     """Instantiate the selected Transformer and apply optional Track 2 init transforms.
 
     Local explanation:
-        Constructs `NandaTransformer` or `PowerTransformer` on `device`. In Track 1A
-        (`init_embed_scale == 1.0` and `init_sphere_norm is None`), leaves PyTorch
-        initialization completely untouched so all optimizers start from identical W_0.
+        Constructs the transformer on the default device before transferring it.
+        For matched initial weights, use the same seed, model, construction order,
+        and optimizer options that preserve the initial parameters.
     Global context:
         Isolates `init_embed_scale` (Hampton et al. 2611.03156 Table 2) and
-        `init_sphere_norm` (Volchkov & Rivlin `cliptogrok` Algorithm 1) strictly to
-        Track 2 per Adversarial Review #1 C5.
+        `init_sphere_norm` (Volchkov & Rivlin `cliptogrok` Algorithm 1). The caller
+        selects a compatible experimental track.
     """
     if cfg.name == "nanda_1l":
         model: nn.Module = NandaTransformer(vocab_size, num_classes, seq_len, cfg)
