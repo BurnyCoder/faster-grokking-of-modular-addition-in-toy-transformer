@@ -1,0 +1,57 @@
+"""Prevent selective reporting and drift across the static publication."""
+from pathlib import Path
+import json
+import re
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(path):
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def reject_nonfinite(value):
+    raise ValueError(f"Invalid number in publication data: {value}")
+
+
+def test_all_historical_runs_visible_and_strict():
+    rows = json.loads(read("docs/data/audit.json"), parse_constant=reject_nonfinite)["runs"]
+    compact = json.loads(read("docs/data/runs_summary.json"), parse_constant=reject_nonfinite)
+    script = read("docs/archive.js").removeprefix("window.RUNS=")
+    shown, _ = json.JSONDecoder(parse_constant=reject_nonfinite).raw_decode(script)
+    expected = {p.stem for p in (ROOT / "results").glob("stage[1-4]/*.json")}
+    assert {r["id"] for r in rows} == {r["id"] for r in shown} == {r["run_id"] for r in compact} == expected
+    assert len(rows) == len(shown) == len(compact) == len(expected)
+    by_id = {r["id"]: r for r in shown}
+    for row in rows:
+        displayed = by_id[row["id"]]
+        for field in ("task", "seed", "horizon", "sustained", "numerical_failure_step", "final"):
+            assert displayed[field] == row[field]
+        if row["numerical_failure_step"] is not None:
+            assert row["final"] is None and row["sustained"] is None
+
+
+def test_readme_retains_figures_and_model_links():
+    readme = read("README.md")
+    for figure in ("stage1_pilot_diagnostics", "stage2_baselines_comparison",
+                   "stage3_selection_gate", "stage4_generalization_controls"):
+        assert f"(assets/{figure}.png)" in readme
+    for model in json.loads(read("reports/generated/hub.json")):
+        assert f"https://huggingface.co/{model['repo']}" in readme
+        assert model["card_matches"]
+    for path in re.findall(r"\]\((assets/[^)]+)\)", readme):
+        assert (ROOT / path).is_file()
+
+
+def test_endpoint_coverage_and_prefix_decisions():
+    report = read("reports/generated/endpoints.md")
+    endpoints = json.loads(read("results/audit/endpoints.json"))["checkpoints"]
+    scores = json.loads(read("results/audit/fourier.json"))
+    assert all(c["id"] in report for c in endpoints)
+    assert {r["id"] for r in scores} == {c["id"] for c in endpoints if "reverse_seen" in c}
+    for row in scores:
+        for vocabulary in ("numeric_classes", "all_classes"):
+            prefix = row[vocabulary]
+            passed = [c >= .95 * row["n"] for c in prefix["correct"]]
+            assert prefix["first"] == (passed.index(True) + 1 if any(passed) else None)
+            assert prefix["falls_after_pass"] == any(a and not b for a,b in zip(passed, passed[1:]))
