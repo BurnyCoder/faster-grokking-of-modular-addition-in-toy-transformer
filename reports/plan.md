@@ -1,21 +1,25 @@
-# Master Research & Engineering Plan (`reports/plan.md`)
+# Research and publication plan
 
-**Date:** 2026-12-30  
-**Goal:** Reproduce the true current empirical state-of-the-art fast-grokking implementations for modular addition in toy Transformers and surpass them in both **sustained optimization steps ($T_{\text{sustained}}^{99}$)** and **CUDA-synchronized GPU wall-clock time ($W_{\text{sustained}}^{99}$)** while maintaining zero post-grokking collapse and generalizing to non-commutative controls ($S_5$, modular division $\bmod 97$).
+## Question
 
-## Phased Execution Architecture
+Can one training recipe reach and maintain high held-out accuracy in fewer updates and less time than competitive alternatives, without an increase in later failures? Track these endpoints separately. Compare the same model, initialization, split and training budget within each benchmark. Use a held-out block of paired seeds for inference. The current [archive](generated/archive.md) covers screening. It leaves the [registered hypotheses](preregistration.md) open.
 
-1. **Phase 0 — Literature, SoTA, Standardized Methods & Preregistration (Complete)**
-   - Completed full-text reads of 23 papers + 9 upstream repos + PyTorch/NeMo libraries (`reports/literature-review.md`, `reports/state-of-the-art-review.md`, `reports/standardized-methods-review.md`).
-   - Pushed `reports/preregistration.md`, `reports/runs.md`, `reports/progress.md`, initial `README.md`, initialized `uv` + GitHub repo `BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer` BEFORE any results existed.
-   - Completed independent NeurIPS-style Adversarial Review #1 (`reports/reviews/review_01_preregistration.md`) and merged PR #1 resolving all 7 critical blocking findings ($N=20$ paired confirmation seeds `{0..19}`, locked $M=6$ Holm–Bonferroni family, strictly disjoint screening seeds `{101..105}`, $H_{\min}=10{,}000$ no-truncation horizon, orbit-safe Fourier metrics, TF32 disabled).
-2. **Phase 1 — Modular TDD Core Package, Live Dashboard & Review Gate #2 (Complete)**
-   - Built `src/fastgrok/` (reusing `NVIDIA-NeMo/Emerging-Optimizers`, `lion-pytorch`, and cleanly vendored upstream `grokfast.py`, `orthograd.py`, `norms.py`, `egd.py`) + faithful `Go-MUON` (Che 2026) with Polar Express + `log1p`-CE + orbit-safe mechanistic metrics + GPU-resident/`CUDAGraph` trainer + real-time dashboard (`src/fastgrok/dashboard_server.py`, `ui/live_dashboard.html`).
-   - Completed independent Adversarial Review #2 (`reports/reviews/review_02_code_math.md`) catching and resolving 10 critical code/math/systems/security bugs + 8 major improvements, verified by a 30-test TDD + regression suite (`uv run pytest -v`, including Reviews #4–#5 regressions).
-3. **Phase 2 — Staged Experimental Execution & Continuous Publishing (Paused Cleanly at ~62% Done — `269` Runs Complete across Stages 1–4, `20` HF Checkpoints Live; Resume `stage4b2` from Run `14/36` Next Session)**
-   - Strictly follow staged rollout (Stage 1 single-seed Candidate A `seed=101` $\to$ Stage 2 fast baselines/controls `<1h` on `{101..103}` $\to$ Stage 3 Candidate B selection & Track 1B $\to$ Stage 4 Power 2L $p=97$ + $S_5$/mod-div controls + Track 2 $\to$ Stage 5 causal ablations & wall-clock frontier on `{101..105}` $\to$ Stage 6 20-seed paired confirmation on `{0..19}` & 2D Goldilocks sweeps $\to$ Stage 7 alternative methods).
-   - After every model train and eval: update `results/`, `reports/experiments/`, `reports/progress.md`, `reports/runs.md`, `README.md`, push to GitHub, upload checkpoints + example outputs to Hugging Face Collection (`BurnyCoder`), and run per-stage adversarial reviews in `reports/reviews/`.
-4. **Phase 3 — Automated Regeneration, Paper, GitHub Pages UI & Final Independent Audit**
-   - Run `scripts/regenerate_all.py` to generate all tables, LaTeX macros, publication figures, X/Twitter diagram, NeurIPS poster, animated grokking race GIF, and GitHub Pages JSON directly from `results/` (zero hand-typed numbers).
-   - Compile `paper/main.tex` $\to$ `reports/paper.pdf` (Libor "Burny" Burian, Hypercurious Lab, `burian.lib@gmail.com`, `2026-12-30`, AI statement at bottom of paper only).
-   - Deploy interactive UI to GitHub Pages (`docs/`), verify visually, complete `reports/summary.md`, `docs/`, and independent Final Audit (`reports/reviews/review_final_audit.md`).
+## Work completed and evidence available
+
+1. **Study design.** Keep the [literature review](literature-review.md), [prior results](state-of-the-art-review.md), [standardized methods](standardized-methods-review.md) and [protocol](preregistration.md) together. The protocol includes amendments made during screening. Its intended comparisons should be checked against the actual settings.
+2. **Implementation.** The [package](../src/fastgrok/), [stage definitions](../scripts/run_stage.py), [tests](../tests/) and [dashboard](../ui/live_dashboard.html) support training and inspection. The [technical review](reviews/technical-audit.md) distinguishes the recorded models and optimizers from upstream methods and documents prospective fixes.
+3. **Screening.** [The pilot, single-seed controls, candidate selection and task extensions](experiments/experiments.md) cover the first part of the [run matrix](runs.md). Stage 4 is incomplete. No archived confirmation study or complete systems comparison is available.
+4. **Independent CPU audit.** Preserve original records. Reconstruct endpoints from evaluation histories, retain failures and identify missing settings. Use the [machine-readable audit](../docs/data/audit.json), [configuration inventory](generated/configurations.md) and [checkpoint mapping](generated/hub.json) as evidence. Keep code checks and checkpoint verification distinct from replication by retraining.
+
+## Publication and verification
+
+Regenerate tables, figures, architecture and training diagrams, the short illustrated summary, poster, animated comparison, manuscript and static explorer from common data. Verify links, axes, denominators, captions and examples against individual run records. Keep the [live dashboard](../src/fastgrok/dashboard_server.py) distinct from the static explorer. Publish the report and links to the paper, data, website and checkpoint cards with an explicit screening-only interpretation. Track delivered artifacts and unfinished work in [progress](progress.md) and the [README](../README.md).
+
+## Future experiments
+
+1. Before long training, implement periodic atomic checkpoints, verify restart equivalence and publish the exact comparison matrix and analysis choices. Preserve historical checkpoints as recorded. For upstream replications, match the reference architecture, initialization, parameter groups, clipping set and schedule across arms. Freeze any remaining local differences in writing.
+2. Fill the missing screening comparisons using a single version of the monitoring policy for all paired arms. Keep local and upstream variants separate. Allocate comparable search resources to baselines. Explicitly decide whether candidate B requires clipping. The selected unclipped recipe differs from the original definition.
+3. Run the planned component ablations and separate systems benchmark. Record end-to-end timing as well as training counters, warm-up, repeated measurements and resource use. This requires a later hardware campaign. No GPU work belongs to this audit.
+4. Freeze the selected configurations and eligible baselines before examining confirmation seeds. Use the [prospective matrix](runs.md#future-experiments) for the paired tests, stress tests, sensitivity sweeps and optional alternatives. Retain negative results and failed attempts. Update the run ledger, reports, visualizations and published checkpoint records after each completed comparison.
+
+No elapsed-time percentage can be inferred for the whole plan from the completed screening count. The remaining matrix depends on the scope of replication, available hardware and the observed cost of corrected monitoring.
