@@ -920,10 +920,147 @@ def plot_stage3_selection_gate(records: list[dict[str, Any]]) -> None:
     plt.close(fig)
 
 
+def build_stage4_power50_table(records: list[dict[str, Any]]) -> str:
+    """Build auto-generated Stage 4 Power 2L p=97 (50% BS=512) leaderboard directly from `results/stage4/`."""
+    p50 = [
+        r
+        for r in records
+        if r["stage"] == "stage4"
+        and r["config"]["task"]["name"] == "mod_add_power"
+        and abs(float(r["config"]["task"]["train_fraction"]) - 0.50) < 1e-6
+        and r["config"]["task"]["batch_size"] == 512
+        and r["track"] == "1A"
+    ]
+    if not p50:
+        return ""
+    by_label: dict[str, list[dict[str, Any]]] = {}
+    for r in p50:
+        by_label.setdefault(r["method_label"], []).append(r)
+
+    summary_rows: list[tuple[tuple[float, float, float], str]] = []
+    for label, grp in by_label.items():
+        grp_sorted = sorted(grp, key=lambda x: int(x["config"]["train"]["seed"]))
+        seeds_str = "/".join(str(x["config"]["train"]["seed"]) for x in grp_sorted)
+        ts_vals = [x["stability"]["t_sustained_99"] for x in grp_sorted]
+        ws_vals = [x["stability"]["w_sustained_99"] for x in grp_sorted]
+        tf_vals = [x["stability"]["t_first_99"] for x in grp_sorted]
+        col_runs = sum(1 for x in grp_sorted if int(x["stability"]["collapse_count_after_99"]) > 0)
+        tot_cols = sum(int(x["stability"]["collapse_count_after_99"]) for x in grp_sorted)
+        fin_ts = [int(v) for v in ts_vals if v is not None]
+        fin_ws = [float(v) for v in ws_vals if v is not None]
+        n = len(grp_sorted)
+        if len(fin_ts) * 2 >= n and fin_ts:
+            med_t = float(np.median([int(v) if v is not None else 99999 for v in ts_vals]))
+            med_t_str = f"**{int(round(med_t)):,}**" if med_t < 90000 else "**DNF**"
+        else:
+            med_t = 99999.0
+            med_t_str = "**DNF**"
+        if len(fin_ws) * 2 >= n and fin_ws:
+            med_w = float(np.median([float(v) if v is not None else 99999.0 for v in ws_vals]))
+            med_w_str = f"**{med_w:.2f} s**" if med_w < 90000 else "**DNF**"
+        else:
+            med_w = 99999.0
+            med_w_str = "**DNF**"
+        ts_list = " / ".join(_fmt_int(v) for v in ts_vals)
+        tf_list = " / ".join(_fmt_int(v) for v in tf_vals)
+        cfams = [100.0 * x["final_fourier"].get("centered_family_power_share", 0.0) for x in grp_sorted if x["final_fourier"].get("applicable")]
+        neffs = [float(x["final_fourier"].get("family_n_eff", 0.0)) for x in grp_sorted if x["final_fourier"].get("applicable")]
+        mech_str = f"`{float(np.median(neffs)):.1f}` / `{float(np.median(cfams)):.1f}%`" if cfams else "—"
+        sort_key = (med_t, float(tot_cols), med_w)
+        row_md = (
+            f"| {label} | `{seeds_str}` ({n}) | `{tf_list}` | `{ts_list}` | "
+            f"{med_t_str} | {med_w_str} | `{col_runs}/{n}` ({tot_cols}) | {mech_str} |"
+        )
+        summary_rows.append((sort_key, row_md))
+
+    summary_rows.sort(key=lambda x: x[0])
+    header = [
+        "| Method (`Power 2L p=97, 50% BS=512`, Track 1A `init_norm=None`, `6k+5k`) | Seeds (`n`) | `T_f99` | `T_s99` | Median `T_s99` | Median `W_s99` | Collapses (seeds / steps) | Med `N_eff` / `cfam` |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+    ]
+    # Keep top 16 rows (all sustained winners + representative DNF baselines) so README stays clean & complete.
+    return "\n".join(header + [r[1] for r in summary_rows[:16]])
+
+
+def build_stage4_progress_markdown(records: list[dict[str, Any]]) -> str:
+    """Auto-generate Stage 4 live summary bullets strictly from `results/` JSON files."""
+    by_stage: dict[str, int] = {}
+    for r in records:
+        by_stage[r["stage"]] = by_stage.get(r["stage"], 0) + 1
+    total_n = len(records)
+    s4_recs = [r for r in records if r["stage"] == "stage4"]
+    if not s4_recs:
+        return "- Stage 4 runs pending."
+    p50_1a = [
+        r
+        for r in s4_recs
+        if r["config"]["task"]["name"] == "mod_add_power"
+        and abs(float(r["config"]["task"]["train_fraction"]) - 0.50) < 1e-6
+        and r["config"]["task"]["batch_size"] == 512
+        and r["track"] == "1A"
+    ]
+    solved = [r for r in p50_1a if r["stability"]["t_sustained_99"] is not None]
+    best_step = min(solved, key=lambda r: int(r["stability"]["t_sustained_99"])) if solved else None
+    best_wall = min(solved, key=lambda r: float(r["stability"]["w_sustained_99"])) if solved else None
+    muon_solved = [r for r in solved if r["config"]["optimizer"]["name"] == "muon"]
+    best_muon = min(muon_solved, key=lambda r: int(r["stability"]["t_sustained_99"])) if muon_solved else None
+    adamw_p50 = [r for r in p50_1a if r["config"]["optimizer"]["name"] == "adamw" and r["config"]["optimizer"]["row_clip_max_norm"] is None]
+    adamw_dnf = sum(1 for r in adamw_p50 if r["stability"]["t_sustained_99"] is None)
+    adamw_col = sum(1 for r in adamw_p50 if int(r["stability"]["collapse_count_after_99"]) > 0)
+    peak_vram_mb = max(float(r["hardware"]["gpu_vram_peak_mb"]) for r in s4_recs)
+    peak_ram_gb = max(float(r["hardware"]["proc_ram_gb"]) for r in s4_recs)
+    conf_touched = sum(1 for r in records if int(r["config"]["train"]["seed"]) < 20)
+
+    lines = [
+        f"- **Official Runs Completed So Far:** **`{total_n}`** total (`Stage 1: {by_stage.get('stage1',0)}` | `Stage 2: {by_stage.get('stage2',0)}` | `Stage 3: {by_stage.get('stage3',0)}` | `Stage 4: {by_stage.get('stage4',0)}` in progress; confirmation seeds `{{0..19}}` touched: **`{conf_touched}`**).",
+    ]
+    if best_step is not None:
+        st = best_step["stability"]
+        spd = (
+            f" (**`{best_muon['stability']['t_sustained_99'] / st['t_sustained_99']:.2f}×`** faster in steps than fastest plain `Muon` at `{best_muon['stability']['t_sustained_99']:,}`)"
+            if best_muon is not None
+            else ""
+        )
+        lines.append(
+            f"- **Stage 4 Power 2L (`p=97`, 50% `BS=512`, Track 1A `init_norm=None`) Step Leader:** `{best_step['method_label']}` (`seed={best_step['config']['train']['seed']}`) hit **`T_f99 = {st['t_first_99']:,}` / `T_s99 = {st['t_sustained_99']:,}` steps** (`W_s99 = {st['w_sustained_99']:.2f} s`, `{st['collapse_count_after_99']}` collapses){spd}."
+        )
+    if best_wall is not None:
+        sw = best_wall["stability"]
+        wspd = (
+            f" (**`{best_muon['stability']['w_sustained_99'] / sw['w_sustained_99']:.2f}×`** faster in wall-clock than fastest plain `Muon` at `{best_muon['stability']['w_sustained_99']:.2f} s`)"
+            if best_muon is not None
+            else ""
+        )
+        lines.append(
+            f"- **Stage 4 Power 2L Wall-Clock Leader:** `{best_wall['method_label']}` (`seed={best_wall['config']['train']['seed']}`) hit **`T_s99 = {sw['t_sustained_99']:,}` steps** in **`W_s99 = {sw['w_sustained_99']:.2f} s`** (`{sw['collapse_count_after_99']}` collapses){wspd}."
+        )
+    lion_clip = [
+        r
+        for r in p50_1a
+        if r["config"]["optimizer"]["name"] == "lion"
+        and r["config"]["optimizer"]["row_clip_max_norm"] == 1.75
+        and abs(float(r["config"]["optimizer"]["weight_decay"]) - 0.1) < 1e-6
+    ]
+    if adamw_p50:
+        lion_note = ""
+        if lion_clip:
+            lion_ts = " / ".join(_fmt_int(r["stability"]["t_sustained_99"]) for r in sorted(lion_clip, key=lambda x: int(x["config"]["train"]["seed"])))
+            lion_note = f"; without `project_to_sphere` init, Track 1A `Lion + RowClip (c=1.75, wd=0.1)` scored `T_s99 = {lion_ts}` across `{len(lion_clip)}` seed(s), confirming the Track 1A vs. Track 2 separation"
+        lines.append(
+            f"- **Negative Results on Pre-LN Minibatch Baselines:** `{adamw_dnf}/{len(adamw_p50)}` no-clip `AdamW` runs returned `T_s99 = DNF` (`{adamw_col}/{len(adamw_p50)}` suffered periodic slingshot collapses under strict `H_min = 5,000`){lion_note}."
+        )
+    lines.append(
+        f"- **Stage 4 Hardware Footprint (RTX 5070 8 GB, TF32 off):** PyTorch peak allocated VRAM `{peak_vram_mb/1024.0:.2f} GB` (`{peak_vram_mb:.1f} MiB`), max training process RSS `{peak_ram_gb:.2f} GB`, Cloud Cost `$0.00`."
+    )
+    return "\n".join(lines)
+
+
 def inject_block(md_path: Path, tag: str, content: str) -> None:
     """Replace content between `<!-- AUTO:{tag}:START -->` and `<!-- AUTO:{tag}:END -->`."""
     if not md_path.exists():
         return
+    import time
+
     text = md_path.read_text(encoding="utf-8")
     start_marker = f"<!-- AUTO:{tag}:START -->"
     end_marker = f"<!-- AUTO:{tag}:END -->"
@@ -931,7 +1068,16 @@ def inject_block(md_path: Path, tag: str, content: str) -> None:
         before = text.split(start_marker, 1)[0]
         after = text.split(end_marker, 1)[1]
         new_text = f"{before}{start_marker}\n{content}\n{end_marker}{after}"
-        md_path.write_text(new_text, encoding="utf-8")
+        if new_text == text:
+            return
+        for attempt in range(5):
+            try:
+                md_path.write_text(new_text, encoding="utf-8")
+                return
+            except OSError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.15)
 
 
 def main() -> None:
@@ -982,6 +1128,12 @@ def main() -> None:
     if s3_records:
         s3_table = build_runs_markdown_table(s3_records)
         inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage3" / "experiment.md", "STAGE3_TABLE", s3_table)
+    s4_progress = build_stage4_progress_markdown(records)
+    s4_power50_table = build_stage4_power50_table(records)
+    if s4_power50_table:
+        (GENERATED_DIR / "stage4_power50_table.md").write_text(s4_power50_table + "\n", encoding="utf-8")
+        inject_block(PROJECT_ROOT / "README.md", "STAGE4_PROGRESS", s4_progress)
+        inject_block(PROJECT_ROOT / "README.md", "STAGE4_POWER50_TABLE", s4_power50_table)
     s2_records = [r for r in records if r["stage"] == "stage2"]
     if s2_records:
         s2_table = build_runs_markdown_table(s2_records)

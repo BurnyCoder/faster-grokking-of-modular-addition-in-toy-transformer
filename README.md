@@ -1,6 +1,6 @@
 # Faster Grokking of Modular Addition in Toy Transformers
 
-> **Status: Stages 1–3 Complete (`130` Official Screening Runs across `{101, 102, 103}`, `11` Checkpoints Live in Hugging Face Collection; Confirmation Seeds `{0..19}` 100% Untouched) — Entering Stage 4 (Power 2L $p=97$ & Non-Commutative $S_5$ / Mod-Div Controls).** Pre-registration ([`reports/preregistration.md`](reports/preregistration.md)) was pushed prior to any experimental runs, and Independent Adversarial Reviews #1–#5 passed (`30/30` pytest tests green). All tables, metrics, and figures below are auto-generated directly from `results/` via [`scripts/regenerate_all.py`](scripts/regenerate_all.py) (zero hand-typed numbers).
+> **Status: ~48% Complete — Stages 1–3 Complete (`130` Runs, `11` Checkpoints Live on Hugging Face, Reviews #1–#5 Passed); Stage 4 In Progress on Co-Primary Power 2L $p=97$ (`stage4a` 33/33 Done, `stage4b1` 3-Seed Gate Running Now, `stage4d` Track 2B + `random_ortho` Queued Next; Confirmation Seeds `{0..19}` 100% Untouched).** Pre-registration ([`reports/preregistration.md`](reports/preregistration.md)) was pushed prior to any experimental runs (`30/30` pytest tests green). All tables, metrics, and figures below are auto-generated directly from `results/` via [`scripts/regenerate_all.py`](scripts/regenerate_all.py) (zero hand-typed numbers).
 
 ---
 
@@ -96,6 +96,37 @@ replacing exact SVD with 5-step minimax polynomial **Polar Express** ([Amsel et 
 
 ![Stage 1 Pilot Diagnostics](assets/stage1_pilot_diagnostics.png)
 
+### Stage 4 Live Results — Co-Primary Power 2L $p=97$ (`50% BS=512`, Track 1A `init_norm=None`, Auto-Generated from `results/`)
+
+<!-- AUTO:STAGE4_PROGRESS:START -->
+- **Official Runs Completed So Far:** **`174`** total (`Stage 1: 1` | `Stage 2: 28` | `Stage 3: 101` | `Stage 4: 44` in progress; confirmation seeds `{0..19}` touched: **`0`**).
+- **Stage 4 Power 2L (`p=97`, 50% `BS=512`, Track 1A `init_norm=None`) Step Leader:** `CandA: Go-MUON (PE5, K=4, lr=0.04, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE` (`seed=101`) hit **`T_f99 = 150` / `T_s99 = 150` steps** (`W_s99 = 24.01 s`, `0` collapses) (**`4.00×`** faster in steps than fastest plain `Muon` at `600`).
+- **Stage 4 Power 2L Wall-Clock Leader:** `CandB: AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3, no-clip) + log1p-CE` (`seed=101`) hit **`T_s99 = 260` steps** in **`W_s99 = 11.26 s`** (`0` collapses) (**`1.92×`** faster in wall-clock than fastest plain `Muon` at `21.58 s`).
+- **Negative Results on Pre-LN Minibatch Baselines:** `8/8` no-clip `AdamW` runs returned `T_s99 = DNF` (`6/8` suffered periodic slingshot collapses under strict `H_min = 5,000`); without `project_to_sphere` init, Track 1A `Lion + RowClip (c=1.75, wd=0.1)` scored `T_s99 = 3,500 / DNF` across `2` seed(s), confirming the Track 1A vs. Track 2 separation.
+- **Stage 4 Hardware Footprint (RTX 5070 8 GB, TF32 off):** PyTorch peak allocated VRAM `0.19 GB` (`198.0 MiB`), max training process RSS `2.10 GB`, Cloud Cost `$0.00`.
+<!-- AUTO:STAGE4_PROGRESS:END -->
+
+<!-- AUTO:STAGE4_POWER50_TABLE:START -->
+| Method (`Power 2L p=97, 50% BS=512`, Track 1A `init_norm=None`, `6k+5k`) | Seeds (`n`) | `T_f99` | `T_s99` | Median `T_s99` | Median `W_s99` | Collapses (seeds / steps) | Med `N_eff` / `cfam` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| CandA: Go-MUON (PE5, K=4, lr=0.04, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | `101` (1) | `150` | `150` | **150** | **24.01 s** | `0/1` (0) | `19.2` / `91.0%` |
+| CandB: AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101/102` (2) | `260 / 250` | `260 / 250` | **255** | **11.41 s** | `0/2` (0) | `9.7` / `98.9%` |
+| CandB: AngularMuown (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101/102` (2) | `270 / 250` | `270 / 250` | **260** | **12.47 s** | `0/2` (0) | `9.6` / `99.2%` |
+| CandB: AngularMuown (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | `101` (1) | `270` | `270` | **270** | **14.91 s** | `0/1` (0) | `9.6` / `99.1%` |
+| CandB: AngularMuown (PE5, lr=0.10, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `310` | `310` | **310** | **15.61 s** | `0/1` (0) | `11.3` / `99.3%` |
+| Muon (PE5, lr=0.02, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `600` | `630` | **630** | **22.70 s** | `0/1` (0) | `29.6` / `80.0%` |
+| Muon (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101/102` (2) | `560 / 590` | `600 / 800` | **700** | **26.85 s** | `0/2` (0) | `25.5` / `78.2%` |
+| CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101/102` (2) | `390 / 390` | `890 / 1,030` | **960** | **42.08 s** | `0/2` (0) | `22.4` / `74.8%` |
+| CandB: AngularMuown (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `380` | `1,380` | **1,380** | **64.56 s** | `0/1` (0) | `30.4` / `81.2%` |
+| Muon (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `260` | `1,430` | **1,430** | **55.74 s** | `0/1` (0) | `6.2` / `82.8%` |
+| Muon (PE5, lr=0.03, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `330` | `1,440` | **1,440** | **57.32 s** | `0/1` (0) | `9.1` / `75.9%` |
+| Muon (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | `101` (1) | `260` | `1,630` | **1,630** | **67.64 s** | `0/1` (0) | `6.2` / `78.7%` |
+| CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.03, wd=0.10, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `600` | `1,700` | **1,700** | **78.04 s** | `0/1` (0) | `41.9` / `81.9%` |
+| Go-MUON (PE5, K=4, lr=0.04, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `150` | `1,770` | **1,770** | **160.85 s** | `0/1` (0) | `18.9` / `92.2%` |
+| CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, aux=1e-3, no-clip) + log1p-CE | `101` (1) | `780` | `2,000` | **2,000** | **90.89 s** | `0/1` (0) | `8.1` / `80.3%` |
+| CandB-RunnerUp: Unscaled C-Muon (PE5, lr=0.06, wd=0.25, aux=1e-3) + RowClip (c=1.75) + log1p-CE | `101` (1) | `790` | `2,750` | **2,750** | **114.40 s** | `0/1` (0) | `7.6` / `78.8%` |
+<!-- AUTO:STAGE4_POWER50_TABLE:END -->
+
 ### Stage 3 Highlights (Auto-Generated from `results/`)
 
 <!-- AUTO:STAGE3_SUMMARY:START -->
@@ -157,9 +188,10 @@ replacing exact SVD with 5-step minimax polynomial **Polar Express** ([Amsel et 
 
 ## Run Matrix & Progress
 
-Full live run matrix and hardware telemetry are maintained in [`reports/runs.md`](reports/runs.md) and [`reports/progress.md`](reports/progress.md):
-- **Completed:** Stage 0 literature/SoTA/methods reviews ([`reports/literature-review.md`](reports/literature-review.md), [`reports/state-of-the-art-review.md`](reports/state-of-the-art-review.md), [`reports/standardized-methods-review.md`](reports/standardized-methods-review.md)), pre-registration ([`reports/preregistration.md`](reports/preregistration.md), Rev. 4 symmetric grid amendment), Independent Adversarial Reviews #1–#5 ([`reports/reviews/`](reports/reviews/)), core package `src/fastgrok/` with **30/30** passing pytest tests, Stage 1 pilot (`S1-01`), Stage 2 baselines & controls (`28` runs), and **Stage 3/3b/3c Candidate B selection pool, fair baselines, fixed-eval Track 1B & 3-seed `{101, 102, 103}` gate (`101` runs; `11` checkpoints live in Hugging Face Collection)**.
-- **Planned:** Stages 4–7 spanning Power 2L $p=97$ (50% & 30% BS=512 + 50% full-batch), $S_5$ & modular-division negative controls, Track 2 matched init & Random-Ortho control, Stage 5 causal ablations & Polar Express / `CUDAGraph` frontier, and **20-seed paired confirmations** (`seeds 0..19`, strictly disjoint from screening seeds `{101..105}`) on a local NVIDIA RTX 5070 8 GB (PyTorch `2.11.0+cu128`, CUDA 13.4 driver, TF32 disabled, \$0 cloud cost).
+Full live run matrix, detailed plan, and hardware telemetry are maintained in [`reports/runs.md`](reports/runs.md), [`reports/progress.md`](reports/progress.md), and [`reports/plan.md`](reports/plan.md):
+- **Completed (~48% of Full Plan):** Stage 0 literature/SoTA/methods reviews ([`reports/literature-review.md`](reports/literature-review.md), [`reports/state-of-the-art-review.md`](reports/state-of-the-art-review.md), [`reports/standardized-methods-review.md`](reports/standardized-methods-review.md)), pre-registration ([`reports/preregistration.md`](reports/preregistration.md), Rev. 4), Independent Adversarial Reviews #1–#5 ([`reports/reviews/`](reports/reviews/)), core package `src/fastgrok/` (`30/30` pytest tests passing), Stage 1 pilot (`S1-01`), Stage 2 baselines & controls (`28` runs), Stage 3/3b/3c Nanda 1L `p=113` 3-seed gate (`101` runs; `11` checkpoints live in Hugging Face Collection), and Stage 4a Power 2L `p=97` `50% BS=512` `seed=101` symmetric sweep (`33` runs).
+- **Running Now:** Stage 4b1 Power 2L `50% BS=512` boundary fairness checks & `{102, 103}` 3-seed gate (`20` runs, saving HF checkpoints on winners) → queued automatically into Stage 4d-Nanda (`16` runs: matched Track 2B `1/16` embed init + normalized readout & `random_ortho` negative control). Live RTX 5070 hardware footprint: `14%–53%` GPU util, `~27%–30%` system VRAM (`<5%` PyTorch training alloc), `23%–52%` CPU, `62%–74%` system RAM (`~2.1 GB` process RSS), **`\$0.00`** cloud cost.
+- **Planned (~52% Remaining, ~15–20 hrs local GPU + synthesis):** Stage 4b2 (Power 2L `30% BS=512` & strictly separate `50%` full-batch), Stage 4c (non-commutative $S_5$ permutation composition + modular division $\bmod 97$ + rigid Spherical $S_5$ failure control), Stage 4d-Power (Track 2A matched `project_to_sphere`), Stage 5 causal component ablations ($H_6$, `{101..105}`) & Polar Express / `CUDAGraph` frontier ($H_3$), Stage 6–7 paired **20-seed confirmations** (`seeds 0..19` untouched, `H_min=10,000`, `50k` $H_2$ stress test, 2D sensitivity sweeps, `Scion`), and final visuals, GitHub Pages UI, `reports/paper.pdf`, and Independent Final Audit.
 
 ---
 
