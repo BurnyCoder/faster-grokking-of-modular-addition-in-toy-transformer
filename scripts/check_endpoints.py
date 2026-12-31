@@ -105,6 +105,13 @@ def score(path, cfg, raw, split):
     return result
 
 
+def public_path(item):
+    """Use exactly the archived revision, even if the public card later changes."""
+    from huggingface_hub import hf_hub_download
+    return Path(hf_hub_download(item["repo"], "checkpoint.pt", revision=item["revision"],
+                                cache_dir=ROOT/".cache/hf"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--public",action="store_true",help="Fetch and score only the pinned public weights")
@@ -126,9 +133,7 @@ def main():
         if args.public:
             if cfg.run_id not in hub:
                 continue
-            from huggingface_hub import hf_hub_download
-            item = hub[cfg.run_id]
-            path = Path(hf_hub_download(item["repo"],"checkpoint.pt",revision=item["revision"],cache_dir=ROOT/".cache/hf"))
+            path = public_path(hub[cfg.run_id])
         elif not path.exists():
             continue
         else:

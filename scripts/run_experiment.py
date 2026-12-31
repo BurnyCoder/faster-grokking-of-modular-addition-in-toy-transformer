@@ -26,6 +26,11 @@ def main() -> None:
         cfg.train.live_dashboard_url = args.dashboard_url
 
     summary = run_experiment(cfg)
+    if summary.get("status") == "numerical_failure":
+        raise SystemExit(
+            f"[{cfg.run_id}] numerical_failure at step {summary['failed_step']} "
+            f"({summary['reason']}). See {summary['failure_path']}"
+        )
     stab = summary["stability"]
     print(
         f"[{summary['run_id']}] {summary['method_label']} | "

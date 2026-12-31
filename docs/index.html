@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Faster grokking? · Hypercurious Lab</title>
+  <meta name="description" content="Explore archived toy transformer experiments on modular addition, division and permutation composition. Compare learning curves, seeds, predictions and missed thresholds.">
+  <link rel="stylesheet" href="explorer.css">
+  <script defer src="archive.js"></script>
+  <script defer src="explorer.js"></script>
+</head>
+<body>
+  <header><div class="wrap bar">
+    <strong><span class="logo">⊕</span> Hypercurious Lab</strong>
+    <nav><a href="#compare">Curves</a><a href="#examples">Examples</a><a href="#methods">Methods</a><a id="paper" href="https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer/blob/main/reports/paper.pdf">Paper ↗</a></nav>
+  </div></header>
+  <main class="wrap">
+    <noscript>Enable JavaScript to inspect the local archive or use the paper linked above.</noscript>
+    <section class="intro">
+      <div>
+        <div class="eyebrow">Toy transformers &nbsp; / &nbsp; Screening results</div>
+        <h1>When does the model<br>learn the <em>rule?</em></h1>
+        <p id="lead"></p>
+        <p class="tagline" id="coverage"></p>
+      </div>
+      <figure id="clock" aria-label="Example of modular addition"></figure>
+    </section>
+    <section id="compare">
+      <div class="section-title">
+        <h2>Learning curves</h2>
+        <button id="reset">Reset comparison ↺</button>
+      </div>
+      <div class="filters">
+        <label>Task · training fraction · batch size<select id="regime"></select></label>
+        <label>Track · search budget<select id="track"></select></label>
+        <label>Seed<select id="seed"></select></label>
+        <label>Measure<select id="metric">
+          <option value="1">Held-out accuracy</option><option value="2">Training accuracy</option>
+          <option value="3">Held-out loss · log scale</option><option value="4">Training loss · log scale</option>
+        </select></label>
+      </div>
+      <div class="sheet">
+        <div class="chartwrap">
+          <div class="charthead"><strong id="metricTitle"></strong>
+            <div class="switch"><button id="early" aria-pressed="true">Early steps</button><button id="full" aria-pressed="false">Full run</button></div>
+          </div>
+          <div id="chart"></div>
+          <div class="timeline">
+            <button id="play" aria-label="Play or pause recorded trajectories">▶ Replay</button>
+            <input id="position" type="range" min="0" max="1000" value="1000" aria-label="End of visible history">
+            <output id="step" for="position"></output>
+          </div>
+        </div>
+        <aside>
+          <div class="eyebrow">Steps to sustained 99%</div>
+          <p id="criterion"></p>
+          <div id="legend"></div>
+          <a href="#archive">Change the selection ↓</a>
+        </aside>
+      </div>
+      <p class="note" id="chartnote"></p>
+    </section>
+
+    <section id="seeds">
+      <h2>How much do seeds matter?</h2>
+      <p>Each seed changes both the initial weights and the split of ordered input pairs. These are individual screening outcomes. The same seeds informed tuning, so they cannot confirm the effect on new seeds.</p>
+      <div class="scroller" id="spread"></div>
+      <p class="note">DNF means the run did not meet the criterion within budget. A dash in a seed column means no matching run. The median uses the available seeds (n) and is omitted if any run is DNF.</p>
+    </section>
+    <section id="examples">
+      <h2>Held-out examples</h2>
+      <p id="examplesNote"></p>
+      <div class="scroller" id="predictions"></div>
+    </section>
+
+    <section id="archive">
+      <div class="section-title"><h2>Run archive</h2><a href="#compare">Back to curves ↑</a></div>
+      <p>Add or remove runs for the selected task, track, budget and seed. Compare up to four at a time. Open a run ID for full precision and the original settings. The labels “lr” and “wd” give the main learning rate and weight decay.</p>
+      <div class="search">
+        <label>Find a configuration<input type="search" id="query" placeholder="Method, loss, run ID…"></label>
+        <label>Outcome<select id="outcome"><option value="">All outcomes</option><option value="yes">Sustained 99%</option><option value="miss">DNF</option><option value="drop">Post-crossing collapse</option><option value="invalid">Numerical failure</option></select></label>
+        <label>Order by<select id="sort"><option value="id">Run ID</option><option value="sustained">Steps to sustained 99%</option><option value="first">Steps to first 99%</option><option value="collapse">Most collapses</option></select></label>
+        <button id="clear">Clear search</button>
+      </div>
+      <p id="status" role="status"></p>
+      <div class="scroller" id="records"></div>
+      <p class="note">Train and first show the first recorded steps at 99% training and held-out accuracy within the audit definitions. Drops count separate episodes below 95% after a 99% held-out crossing. Recorded seconds cover training through the qualifying start and exclude later verification. They cannot establish a controlled GPU speedup.</p>
+    </section>
+
+    <section id="methods">
+      <h2>How to read the experiment</h2>
+      <div class="columns">
+        <article><h3>Memorization and generalization</h3><p>A network may get the training pairs right long before it can solve unseen pairs. This delayed improvement is called <a href="https://arxiv.org/abs/2201.02177">grokking</a>. A faster crossing alone does not establish a longer or shorter delay. Compare training and held-out curves.</p></article>
+        <article><h3>Two model variants</h3><p>The one-layer model uses causal attention and a ReLU feedforward layer. The standard two-layer model uses GELU and normalizes before each sublayer. Its unnormalized attention skip connection differs from the original Power and Grokfast models. Exact replication requires new training.</p></article>
+        <article><h3>Reading the tracks</h3><p>Track 1A varies optimization under a shared architecture. Track 1B changes the objective or adds a regularizer. Track 2 changes initialization or geometry. Control runs include random labels, modular division and composition of permutations. The archive keeps their budgets separate.</p></article>
+        <article><h3>Selection and uncertainty</h3><p>The opening comparison shows selected settings of B (an AngularMuown variant), A (a clipped Go-MUON variant), Muon and AdamW. These labels describe the code used here. The screen does not prove component necessity, an exact replication or a universal ranking.</p></article>
+        <article><h3>Historical labels</h3><p>The word “verbatim” in a Track 2A run ID identifies a local Clip to Grok adaptation. It excludes position embeddings from clipping. Track 2B scaled the token, position and output matrices by 1/16 at initialization. This differs from scaling the two input tables alone.</p></article>
+        <article><h3>Limits of the observations</h3><p>Holding out an ordered pair still allows its reverse in training. Accuracy measures table completion. The original monitoring could miss brief failures between evaluations. Training time includes some synchronization and cannot isolate a hardware or algorithmic effect.</p></article>
+      </div>
+      <p>For more detail, see the <a data-file="reports/preregistration.md">preregistration</a>, <a data-file="reports/summary.md">audit summary</a>, <a data-file="reports/reviews/technical-audit.md">technical review</a>, <a data-file="reports/generated/paired.md">paired comparisons</a>, <a data-file="src/fastgrok/models.py">model code</a>, <a data-file="src/fastgrok/optimizers.py">optimizers</a>, <a href="data/audit.json">audited results</a>, <a data-file="assets/publication/poster.pdf">poster</a> and <a href="https://huggingface.co/collections/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformers-6b353ef13619b5aadca30a77">checkpoint collection</a>.</p>
+    </section>
+  </main>
+  <footer><div class="wrap bar"><span>Libor “Burny” Burian · Hypercurious Lab</span><a href="https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer">Code and raw data ↗</a></div></footer>
+</body>
+</html>

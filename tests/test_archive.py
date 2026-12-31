@@ -1,5 +1,5 @@
 """Hand-computed edge cases for the independent, model-free reanalysis."""
-from scripts.audit_archive import reconstruct
+from scripts.audit_archive import reconstruct, failure_step
 
 
 def history(values):
@@ -30,3 +30,21 @@ def test_transient_success_and_no_training_success():
     assert result["t_sustained_99"] == 0
     assert result["dnf_tr"] and not result["dnf_te"]
     assert result["collapsed"] and result["horizon_collapse_count"] == 0
+
+
+def test_finite_accuracy_cannot_rescue_invalid_loss():
+    rows = [dict(v,train_loss_fp64=0.,test_loss_fp64=0.) for v in history([.2,.3])]
+    assert failure_step(rows) is None
+    rows[-1]["test_loss_fp64"] = float("nan")
+    assert failure_step(rows) == 1
+
+def test_log_alignment_uses_recorded_precision():
+    from scripts.audit_archive import check_log
+    log = ('a | Config: {"seed":101}\n'
+           'a | step=2 (ep=1.0) | wall=0.124s | train_acc=1.0000 test_acc=0.9533 | tr_loss=1\n'
+           'a | Sample: measured\n')
+    record = dict(config={"seed":101}, sample_predictions=[dict(formatted="measured")],
+                  eval_history=[dict(step=2,train_wall_s=.12397,train_acc=1.,test_acc=.95329)])
+    assert check_log(log,record)==(1,1,[])
+    assert "log_measurement" in check_log(log.replace("0.9533","0.9534"),record)[2]
+    assert "log_examples" in check_log(log.replace("measured","edited"),record)[2]

@@ -199,7 +199,7 @@ class ExperimentConfig:
 
     def to_json(self) -> str:
         """Serialize configuration to formatted JSON string."""
-        return json.dumps(self.to_dict(), indent=2, sort_keys=True)
+        return json.dumps(self.to_dict(), indent=2, sort_keys=True, allow_nan=False)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ExperimentConfig":
