@@ -817,7 +817,7 @@ def main():
         f"{d.failure_message} [Failed run](../{d.cells['OF'][0]['source']}).\n\n"
         f"The [CPU check](../results/audit/endpoints.json) covered "
         f"{len(d.endpoint_data['splits'])} splits and {len(d.endpoint_data['checkpoints'])} saved "
-        "checkpoints. See §8.3 for accuracy on inputs whose reversal was also held out and the "
+        "checkpoints. See [the checkpoint ledger](generated/endpoints.md) and [paper §8.3](paper.pdf#page=8) for accuracy on inputs whose reversal was also held out and the "
         "[paired comparisons](generated/paired.md) for seed-level uncertainty.\n\n"
         "A [post hoc Fourier check](../results/audit/fourier.json) added frequency pairs in order "
         "of decreasing power, testing projected accuracy after each addition with numeric classes "

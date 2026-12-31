@@ -34,7 +34,7 @@ def write_evidence(rows, summary):
             "class decisions. Only the retained endpoints allow prediction checks. An invalid prediction can "
             "still have a consistent correctness flag. See [numerical failure handling](../reviews/technical-audit.md).", "",
             "For addition, columns partition held-out pairs by whether the reversed pair appeared in training. "
-            "Each cell is correct / total. This checks one shortcut. Both subsets were monitored during selection, "
+            "Each cell is correct / total. This checks one shortcut. Both subsets contributed to the monitored score during selection, "
             "so neither constitutes a new test set. Counts across checkpoints share examples and cannot be pooled "
             "as independent trials.", "",
             "## Fourier diagnostic", "",
@@ -46,7 +46,7 @@ def write_evidence(rows, summary):
             "A dash means no crossing. A blank comparison means the task is outside this diagnostic.", "",
             f"Across {len(fft)} addition endpoints the exhaustive numeric search differed from the archive "
             f"in {diff} cases. Including special tokens changed the first crossing in {vocab} cases. "
-            f"In {len(falling)} numeric searches a qualifying prefix was followed by a failing one. "
+            f"A qualifying prefix was followed by a failing one in {len(falling)} of {len(fft)} numeric searches. "
             "That contradicts the monotonicity assumption used by binary search. The diagnostic uses the "
             "entire grid and cannot establish a learning mechanism or the historical onset of one.", ""]
     for i in falling:

@@ -55,4 +55,3 @@ def test_inference_uses_checkpoint_loss(tmp_path, monkeypatch, loss, expected):
     assert all(sample["prediction"] == expected for sample in output["batch_samples"])
     if loss == "stablemax":
         assert output["top5"][0]["prob"] == pytest.approx(11 / (11 + 2 + 3))
-

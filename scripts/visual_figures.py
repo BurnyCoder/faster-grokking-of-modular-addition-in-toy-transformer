@@ -295,4 +295,3 @@ def draw_publication(art, rows, focus):
     draw_social(art, focus)
     draw_poster(art, rows, focus)
     draw_animation(art, focus)
-

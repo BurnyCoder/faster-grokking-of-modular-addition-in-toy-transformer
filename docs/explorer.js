@@ -250,4 +250,3 @@ $("clear").onclick=()=>{$("query").value="";$("outcome").value="";records()};
 window.addEventListener("resize",chart);
 introduction();
 reset();
-
