@@ -21,7 +21,11 @@ $env:PYTHONUTF8 = "1"
 
 The build regenerates the screening tables, curves, website data, images, animation, printable poster, paper and summary. It uses installed Chrome or Edge on Windows. If neither is installed, use `& $py -m playwright install chromium` first. Use `--skip-browser` to reuse the existing screenshots or `--tables-only` to skip publication images, browser checks and the paper. New source data must be reviewed before updating the comparison identities. The frozen publication assumes the current screening records. It deliberately stops on conflicting summaries or ambiguous groups. The archived time counters and hardware samples are observations from prior runs.
 
-## Recheck public models
+## Selective check of the Harmonic controls
+
+The [record check plan](../reports/record-check-plan.md) restricts new model evaluation to unresolved questions. The two retained Harmonic checkpoints allow a comparison of the historical distance calculation with direct distances on the same hidden vectors. With both local weights and their metadata present, run `& $py scripts/recheck_harmonic.py --output build/harmonic.json` once. Choose a new output file on subsequent runs. This checks terminal decisions only.
+
+## Optional full rechecks of public or local models
 
 ```powershell
 & $py scripts/check_endpoints.py --public

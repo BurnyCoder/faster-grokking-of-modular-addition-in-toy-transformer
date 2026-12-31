@@ -84,7 +84,8 @@ def score(path, cfg, raw, split):
     for batch in x.split(512):
         if cfg.loss.name == "harmonic":
             _, aux = model(batch, return_aux=True)
-            logits = -torch.cdist(aux.final_hidden.double(),model.unembed.weight.double())
+            # Direct squared differences independently verify nearest prototypes.
+            logits = -(aux.final_hidden.double()[:, None] - model.unembed.weight.double()).square().sum(-1)
         else:
             logits = model(batch)
         if not torch.isfinite(logits).all():
@@ -154,7 +155,7 @@ def main():
     output = dict(started=run_time.isoformat(),torch=torch.__version__,threads=torch.get_num_threads(),
                   cpu_seconds=time.process_time(),elapsed_s=time.monotonic()-start,
                   rss_bytes=memory.rss,splits=splits,examples=samples,checkpoints=records)
-    file = ROOT/("build/public-check.json" if args.public else "results/audit/endpoints.json")
+    file = ROOT/"build"/("public-check.json" if args.public else "local-check.json")
     file.parent.mkdir(exist_ok=True,parents=True)
     file.write_text(json.dumps(output,indent=2)+"\n",encoding="utf8")
     print(f"Checked {len(splits)} splits, {samples} sample labels and {len(records)} models.")

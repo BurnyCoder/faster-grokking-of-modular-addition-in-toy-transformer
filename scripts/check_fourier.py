@@ -66,7 +66,9 @@ def main():
             if cfg.loss.name!="harmonic":
                 return model(batch)
             _,aux = model(batch,return_aux=True)
-            return -cfg.loss.harmonic_exponent*torch.cdist(aux.final_hidden,model.unembed.weight).clamp(min=1e-8).log()
+            # Avoid cancellation in the expanded squared norm for nearby prototypes.
+            distances = (aux.final_hidden.double()[:, None] - model.unembed.weight.double()).norm(dim=-1)
+            return -cfg.loss.harmonic_exponent*distances.clamp_min(1e-8).log()
         z = torch.cat([scores(b) for b in x.split(512)]).numpy()
         historical = prefixes(z[:,:p],p,test.numpy())
         full = historical if z.shape[1]==p else prefixes(z,p,test.numpy())
@@ -77,7 +79,7 @@ def main():
         print(line,flush=True)
         with log.open("a",encoding="utf8") as file:
             print(line,file=file)
-    target = ROOT/"build/public-fourier.json" if args.public else data/"fourier.json"
+    target = ROOT/"build"/("public-fourier.json" if args.public else "local-fourier.json")
     target.parent.mkdir(exist_ok=True, parents=True)
     target.write_text(json.dumps(output,indent=2)+"\n",encoding="utf8")
 
