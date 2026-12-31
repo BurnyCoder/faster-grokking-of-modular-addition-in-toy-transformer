@@ -23,7 +23,7 @@ def fmt(x):
 
 def caption(name):
     """Treat old method labels as historical identifiers rather than parity claims."""
-    return name.replace("verbatim cliptogrok","Clip to Grok adaptation").replace("Hampton", "three-matrix").replace("Fastest Single Baseline", "Selected baseline")
+    return name.replace("Unscaled C-Muon", "C-Muon (mask rescaled, decay unscaled)").replace("exact fp64-CE", "CE on float64-cast logits").replace("verbatim cliptogrok","Clip to Grok adaptation").replace("Hampton", "three-matrix").replace("Fastest Single Baseline", "Selected baseline")
 
 
 def paired(a,b):
@@ -84,9 +84,9 @@ class Tables:
 
     def overview(self):
         s=self.info
-        return (f"The archive contains **{s['runs']} screening runs** and {s['evaluations']:,} evaluations. "
+        return (f"The archive contains **{s['runs']} screening runs** and {s['evaluations']:,} recorded evaluations. "
                 f"Of these runs, **{s['runs']-s['failures']}** met the sustained criterion, **{s['failures']}** did not and "
-                f"**{s['collapsed']}** fell below 95% after reaching 99% within budget. A run can recover and later qualify. "
+                f"**{s['collapsed']}** fell below 95% after reaching 99% within budget. Numerical failures account for {s['numerical_failures']} of the non-finishers. A run can recover from a drop in accuracy and later qualify. "
                 f"All {s['early']} early stops have a qualifying window. None of the archived runs used confirmation seeds. "
                 "The archive supports screening comparisons. It cannot establish a state-of-the-art result.")
 
@@ -124,6 +124,7 @@ class Tables:
                   f"The [reconstruction](../../docs/data/audit.json) contains {len(self.groups)} distinct settings under the specified grouping. "
                   f"{sum(len(g['ids'])==1 for g in self.groups)} have a single run. Only {sum(g['seeds']==[101,102,103] for g in self.groups)} have exactly the full screening triplet. "
                   f"There were {sum(s['discrepancies'].values())} discrepancies between the recorded stability fields and independent reconstruction or integrity checks. "
+                  f"Matched each saved configuration against its log. Checked {s['logged_evaluations']:,} logged evaluations for accuracy and available training time at the printed precision, plus {s['logged_examples']:,} logged example strings. The logs contain a subset of evaluations and examples and share the trainer that wrote the results. Agreement establishes internal consistency only. "
                   f"Across {len(initial)} Track 1A task, split and seed groups, {sum(len(v)==1 for v in initial.values())} have identical initial held-out accuracy and loss within each group. This supports a common start but cannot establish equality of every weight.", "",
                   "## Replication and missing evidence",""]
         for g in self.groups:
@@ -136,7 +137,9 @@ class Tables:
         checks.extend(["","## Recorded resource use","",
             f"Summed training counters equal {s['train_hours']:.2f} hours. They exclude evaluation and are neither elapsed project time nor an invoice. "
             f"Maximum reported allocated GPU memory was {max(v['hardware']['gpu_vram_peak_mb'] for v in records):.1f} MiB. "
-            f"Maximum sampled process memory was {max(v['hardware']['proc_ram_gb'] for v in records):.2f} GB. "
+            f"Maximum sampled process memory was {max(v['hardware']['proc_ram_gb'] for v in records):.2f} GiB. "
             f"Median sampled CPU utilization was {median(v['hardware']['cpu_percent'] for v in records):.1f}%. "
             "Snapshots cannot establish continuous GPU or CPU utilization. No cloud charge was incurred for this CPU audit."])
+        from endpoint_tables import write_evidence
+        write_evidence(self.rows, self.info)
         (REVIEW/"archive.md").write_text("\n".join(checks)+"\n",encoding="utf8")

@@ -5,6 +5,7 @@ from hashlib import sha256
 from itertools import groupby
 import json
 import math
+import re
 from pathlib import Path
 from statistics import median, mean
 
@@ -57,6 +58,28 @@ def failure_step(history):
         math.isfinite(v[k]) for k in ("train_loss_fp64","test_loss_fp64"))),None)
 
 
+def check_log(text, record):
+    """Compare every logged evaluation and prediction at the precision written by the trainer."""
+    errors = []
+    config, _ = json.JSONDecoder().raw_decode(text.split(" | Config: ",1)[1])
+    if config != record["config"]:
+        errors.append("log_config")
+    entries = re.findall(r" \| step=(\d+) (?:\(ep=.*?\) \| wall=(.*?)s )?\| train_acc=(\S+) test_acc=(\S+)", text)
+    if not entries or len(entries) != text.count("train_acc="):
+        errors.append("log_coverage")
+    history = {r["step"]:r for r in record["eval_history"]}
+    for step,wall,train,test in entries:
+        v = history.get(int(step))
+        if (v is None or (train,test) != (format(v["train_acc"],".4f"), format(v["test_acc"],".4f"))
+                or (wall and wall != format(v["train_wall_s"],".3f"))):
+            errors.append("log_measurement")
+            break
+    samples = re.findall(r" \| Sample: (.*)", text)
+    if not samples or samples != [s["formatted"] for s in record["sample_predictions"][:len(samples)]]:
+        errors.append("log_examples")
+    return len(entries),len(samples),errors
+
+
 def summarize(path):
     """Retain the complete configuration identity while excluding seed and human labels."""
     raw = path.read_bytes()
@@ -79,8 +102,11 @@ def summarize(path):
     if any(i not in steps for i in range(10, end+1, 10) if i <= 2000 or i % 50 == 0):
         differences.append("cadence")
     log = ROOT / r["log_path"].replace("\\", "/")
-    if not log.is_file() or path.stem not in log.read_text(encoding="utf-8"):
+    text = log.read_text(encoding="utf-8")
+    if path.stem not in text:
         differences.append("log")
+    entries, samples, errors = check_log(text, r)
+    differences.extend(errors)
     if t["seed"] != task["split_seed"]:
         differences.append("split_seed")
     spec = {k:c[k] for k in ("track", "loss", "model", "optimizer")}
@@ -95,6 +121,7 @@ def summarize(path):
                 steps=end, source=path.relative_to(ROOT).as_posix(),
                 discrepancies=differences, group=key, restricted=m["rmst_99"], evaluations=len(steps),
                 triggers=sum(x["trigger"]=="train_drop" for x in history), log=log.name,
+                logged_evaluations=entries, logged_examples=samples,
                 stopped_early=end < b+h, train_seconds=r["total_train_wall_s"],
                 sha256=sha256(raw.replace(b"\r\n",b"\n")).hexdigest())
 
@@ -124,6 +151,8 @@ def main():
     groups = aggregate(rows)
     extra = sorted({p.name for p in ROOT.glob("logs/S*.log")} - {r["log"] for r in rows})
     summary = dict(runs=len(rows), stages=Counter(r["stage"] for r in rows),
+                   logged_evaluations=sum(r["logged_evaluations"] for r in rows),
+                   logged_examples=sum(r["logged_examples"] for r in rows),
                    numerical_failures=sum(r["numerical_failure_step"] is not None for r in rows),
                    seeds=Counter(r["seed"] for r in rows), horizons=Counter(r["horizon"] for r in rows),
                    evaluations=sum(r["evaluations"] for r in rows), early=sum(r["stopped_early"] for r in rows),
