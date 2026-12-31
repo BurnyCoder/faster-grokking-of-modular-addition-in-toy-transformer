@@ -6,7 +6,7 @@ import argparse
 import subprocess
 import sys
 import json
-from audit_tables import Tables, caption, CONTRASTS, LABELS
+from audit_tables import Tables, caption, CONTRASTS, LABELS, README_LABELS, method_origin
 from monitoring_table import write_monitoring_table
 from record_checks import write_checks
 from fastgrok.labels import rounded_score
@@ -216,7 +216,7 @@ def build_side_by_side_samples_markdown(records: list[dict[str, Any]], limit: in
     base = by_id["S3-00_base_soap_lr3e-3_wd3.0_s101"]
     ctrl = by_id["S2-01_ctrl_random_label_candA_s101"]
     lines = [
-        "| Operands | Addition target | B · AngularMuown | A · Go-MUON + clip | SOAP | Random-label prediction vs its target |",
+        f"| Operands | Addition target | {README_LABELS[1]} | {README_LABELS[0]} | Prior baseline · SOAP | Our control · random-label prediction vs its target |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",
     ]
     for i in range(min(limit, len(cand_b["sample_predictions"]))):
@@ -238,12 +238,13 @@ def public_checkpoints(records):
     """Derive links, settings and individual outcomes from the matching public run."""
     manifest = json.loads((GENERATED_DIR / "hub.json").read_bytes())
     lookup = {r["run_id"]: r for r in records}
-    lines = ["| Checkpoint and settings | Seed | Sustained start | Saved update |",
-             "|---|---:|---:|---:|"]
+    lines = ["| Origin | Checkpoint and settings | Seed | Sustained start | Saved update |",
+             "|---|---|---:|---:|---:|"]
     for model in reversed(manifest):
         run = lookup[model["id"]]
         t = run["stability"]["t_sustained_99"]
-        lines.append(f"| [{run['method_label']}](https://huggingface.co/{model['repo']}) | "
+        origin = method_origin(run["run_id"], run["config"]["optimizer"]["name"])
+        lines.append(f"| {origin} | [{run['method_label']}](https://huggingface.co/{model['repo']}) | "
                      f"{run['config']['train']['seed']} | {_fmt_int(t)} | {run['steps_executed']:,} |")
     return "\n".join(lines)
 
@@ -640,43 +641,19 @@ def _stage3_group_stats(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def _stage3_origin_badge(label: str, role: str) -> str:
-    """Return explicit Ours vs Prior-Work provenance badge for every Stage 3 group."""
-    if role == "Candidate B":
-        return "**Ours** (`Cand B`: AngularMuown+PE5+log1p)"
-    if role == "Candidate A":
-        return "**Ours** (`Cand A`: Go-MUON+PE5+Clip+log1p)"
-    if role == "CandA Alt":
-        return "**Ours** (`Cand A` no-clip alt: Go-MUON+PE5)"
-    if role == "CandB Pool":
-        if "C-Muon" in label:
-            return "**Ours** (`Cand B` pool: C-Muon+PE5)"
-        return "**Ours** (`Cand B` pool: AngularMuown+PE5)"
-    if role == "Control":
-        return "Control (loss precision)"
-    if "SOAP" in label:
-        return "Prior (`Vyas 2024`)"
-    if "Muon" in label:
-        return "Prior (`Jordan 2024 / Janati 2026`)"
-    if "AdamW + RowClip" in label:
-        return "Prior (`AdamW + Volchkov & Rivlin 2026`)"
-    if "AdamW" in label:
-        return "AdamW (local settings)"
-    return f"Prior (`{role}`)"
-
-
 def build_stage3_3seed_table(records: list[dict[str, Any]]) -> str:
     """Build auto-generated 3-seed {101, 102, 103} deterministic selection-gate Markdown table."""
     stats = _stage3_group_stats(records)
     if not stats:
         return ""
     lines = [
-        "| Rank | Origin | Method (`log1p`-CE unless noted; Nanda 1L `p=113` 30%, `10k+5k`) | `s101 / s102 / s103` `T_s99` | Median `T_s99` | Mean `T_s99` | Median `W_s99` | Collapsed Seeds | Median `N_eff` / `cfam` |",
+        "| Rank | Origin | Method (prior `log1p`-CE unless noted) · our Nanda-style 1L `p=113` 30%, `10k+5k` | `s101 / s102 / s103` `T_s99` | Median `T_s99` | Mean `T_s99` | Median `W_s99` | Collapsed Seeds | Median `N_eff` / `cfam` |",
         "| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for rank, d in enumerate(stats, 1):
         per_seed = " / ".join(f"{t:,}" if t is not None else "DNF" for t in d["t99s"])
-        origin = _stage3_origin_badge(d["label"], d["role"])
+        run = d["runs"][0]
+        origin = method_origin(run["run_id"], run["config"]["optimizer"]["name"], control=d["role"] == "Control")
         cfam = "—" if d["med_cfam"] is None else f"{d['med_cfam']:.1f}%"
         lines.append(
             f"| {rank} | {origin} | {d['label']} | `{per_seed}` | **{d['med_t_str']}** | {d['mean_t_str']} | **{d['med_w_str']}** | `{d['col_seeds']}/3` | `{d['med_neff']:.1f}` / `{cfam}` |"
@@ -999,17 +976,8 @@ def main() -> None:
     inject_block(PROJECT_ROOT / "README.md", "PUBLIC_MODELS", public_checkpoints(records))
     measure = json.loads((GENERATED_DIR / "record-checks.json").read_bytes())["runs"]
     missed = [v for v in measure.values() if v["sustained"] is None]
-    comparison = []
-    for k in CONTRASTS[0][2:]:
-        group = tables.get(k)
-        comparison.append((np.median([r["wall"] for r in group]),
-                           np.median([measure[r["id"]]["verified_seconds"] for r in group])))
-    (b, bv), (m, mv) = comparison
-    note = (f"**When could we tell it worked?** On one layer, AngularMuown and Muon took a median "
-            f"of {b:.2f} and {m:.2f} training seconds to start a qualifying interval. "
-            f"By the end of follow-up the order had reversed at {bv:.2f} and {mv:.2f} seconds. "
-            "Both counters exclude separate evaluation and diagnostic work. "
-            f"Across all tasks, {sum(v['terminal_pass'] for v in missed)} of {len(missed)} runs that missed the sustained target "
+    inject_block(PROJECT_ROOT / "README.md", "ADDITION_SUMMARY", tables.addition_summary(measure))
+    note = (f"**Why require sustained accuracy?** Across all tasks, {sum(v['terminal_pass'] for v in missed)} of {len(missed)} runs that missed the sustained target "
             "still finished at or above 99% accuracy. [See the calculations and individual runs](reports/generated/verification.md).")
     inject_block(PROJECT_ROOT / "README.md", "VERIFICATION_TIME", note)
     table_md = build_runs_markdown_table(records)
@@ -1061,14 +1029,15 @@ def main() -> None:
         s3_table = build_runs_markdown_table(s3_records)
         inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage3" / "experiment.md", "STAGE3_TABLE", s3_table)
     s4_progress = "The addition comparison below uses the local pre-LayerNorm model. The same held-out pairs guided selection and evaluation. The shorter follow-up and absence of independent confirmation limit all comparisons."
-    s4_power50_table = tables.grouped([r for r in records if r["track"]=="1A" and r["config"]["task"]["name"]=="mod_add_power" and r["config"]["task"]["train_fraction"]==.5])
+    power50 = [r for r in records if r["track"]=="1A" and r["config"]["task"]["name"]=="mod_add_power" and r["config"]["task"]["train_fraction"]==.5]
+    s4_power50_table = tables.grouped(power50)
     tldr_verdict = tables.overview() + "\n\n" + tables.headline()
     if tldr_verdict:
         inject_block(PROJECT_ROOT / "README.md", "TLDR_VERDICT", tldr_verdict)
     if s4_power50_table:
         (GENERATED_DIR / "stage4_power50_table.md").write_text(s4_power50_table + "\n", encoding="utf-8")
         inject_block(PROJECT_ROOT / "README.md", "STAGE4_PROGRESS", s4_progress)
-        inject_block(PROJECT_ROOT / "README.md", "STAGE4_POWER50_TABLE", s4_power50_table)
+        inject_block(PROJECT_ROOT / "README.md", "STAGE4_POWER50_TABLE", tables.grouped(power50, credit=True))
         inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage4" / "experiment.md", "STAGE4_PROGRESS", s4_progress)
         inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage4" / "experiment.md", "STAGE4_POWER50_TABLE", s4_power50_table)
     s4_all = [r for r in records if r["stage"] == "stage4"]

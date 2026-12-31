@@ -43,6 +43,42 @@ def test_readme_retains_figures_and_model_links():
         assert (ROOT / path).is_file()
 
 
+def test_readme_distinguishes_updates_from_verification_before_figures():
+    """Pin the two complete screens and keep the incomplete comparison separate."""
+    intro = read("README.md").split("![", 1)[0]
+    assert "| Our recipe A | Our recipe B | Muon (prior baseline) |" in intro
+    for row in (
+        "1,440 (21% more) | **450 (62% fewer)** | 1,190",
+        "160 (75% fewer)** | 260 (60% fewer) | 650",
+        "328.00 | 174.54 | **163.23**",
+        "476.44 | 246.26 | **211.36**",
+    ):
+        assert row in intro
+    assert "incomplete" in intro.lower() and "confirmation" in intro.lower()
+
+
+def test_readme_credits_each_generated_method():
+    """A row copied out of a long table should still identify whose work it shows."""
+    readme = read("README.md")
+    for tag in ("TLDR_VERDICT", "STAGE3_3SEED_TABLE", "STAGE4_POWER50_TABLE", "PUBLIC_MODELS"):
+        block = readme.split(f"<!-- AUTO:{tag}:START -->")[1].split("<!-- AUTO:")[0]
+        rows = [line for line in block.splitlines() if line.startswith("|")][2:]
+        assert rows
+        for row in rows:
+            assert "prior" in row.lower(), row
+            if "AngularMuown" in row or "CandA" in row or "C-Muon" in row:
+                assert "Our " in row, row
+            if "C-Muon" in row:
+                assert "Our variant" in row and "Liang" in row, row
+            # Some prior Muon settings originally ran under candidate-pool IDs.
+            if "Precision control" in row:
+                assert "Our control" in row and "Jordan" in row, row
+            elif re.search(r"(?<!-)\bMuon\b|AdamW|SOAP|Lion", row):
+                assert "Prior baseline" in row and "Our recipe" not in row, row
+    samples = readme.split("<!-- AUTO:STAGE1_SAMPLES:START -->")[1].strip().splitlines()[0]
+    assert all(term in samples for term in ("Our recipe B", "Our recipe A", "Prior baseline", "Our control"))
+
+
 def test_endpoint_coverage_and_prefix_decisions():
     report = read("reports/generated/endpoints.md")
     endpoints = json.loads(read("results/audit/endpoints.json"))["checkpoints"]
