@@ -4,15 +4,13 @@ from hashlib import sha256
 import argparse
 import json
 from pathlib import Path
-import re
 from huggingface_hub import HfApi, hf_hub_download
 
-from audit_archive import ROOT, OUT, PIN
+from audit_archive import ROOT, OUT
 from upload_hf import build_model_card
 
 COLLECTION = "BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformers-6b353ef13619b5aadca30a77"
 MANIFEST = ROOT / "reports/generated/hub.json"
-REPO = "https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer"
 
 
 def checked_artifacts(repo, lookup):

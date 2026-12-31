@@ -1,12 +1,8 @@
-"""Fast Grokking package for modular-addition toy Transformer benchmarking.
+"""Screening harness for training small transformers on finite algebraic tasks.
 
-Global context:
-    Implements a unified, GPU-resident, leakage-free experimental harness to reproduce
-    2022-2026 fast-grokking state of the art (AdamW, Grokfast, OrthoGrad/StableMax,
-    Muon/Lean5, Polar Express, NorMuon, MuonHyperball, AngularMuown, SOAP, EGD-RSVD,
-    Clip to Grok, Go-MUON) and evaluate combined curvature/spectral + norm-control +
-    accurate-cross-entropy methods on canonical Nanda 1L (p=113) and Power 2L (p=97)
-    toy Transformers plus non-commutative S5 and modular-division negative controls.
+See reports/reviews/technical-audit.md for differences from reference
+architectures, the ordered-pair split, optimizer variants and monitoring limits.
+The implementation supports CPU checks and separate GPU training.
 """
 
 from fastgrok.config import (
