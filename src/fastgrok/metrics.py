@@ -32,6 +32,23 @@ from fastgrok.data import DatasetBundle
 from fastgrok.losses import accurate_cross_entropy, float64_cross_entropy, predict_logits
 
 
+def require_finite(values: torch.Tensor, label: str) -> None:
+    """Reject invalid scores before argmax or decomposition can hide a failure.
+
+    https://docs.pytorch.org/docs/stable/notes/numerical_accuracy.html
+    """
+    if not torch.isfinite(values.detach()).all().item():
+        raise FloatingPointError(f"Nonfinite {label}")
+
+
+def invalid_evaluation_index(history: list[dict[str, Any]]) -> Optional[int]:
+    """Also recognize historical records where argmax hid nonfinite loss values."""
+    for i, observation in enumerate(history):
+        if any(isinstance(v, float) and not math.isfinite(v) for v in observation.values()):
+            return i
+    return None
+
+
 def compute_stability_metrics(
     eval_history: list[dict[str, Any]],
     search_budget: int,
@@ -50,6 +67,9 @@ def compute_stability_metrics(
     """
     if search_budget < 0 or stability_horizon < 0:
         raise ValueError("Budgets must be nonnegative")
+    invalid = invalid_evaluation_index(eval_history)
+    if invalid is not None:
+        raise ValueError(f"Nonfinite evaluation at step {eval_history[invalid]['step']}")
     if not eval_history:
         return {
             "t_train_99": None,
@@ -229,6 +249,7 @@ def compute_fourier_diagnostics(
         # Include special-token logits when they are possible model predictions.
         chunks.append(out.to(torch.float64))
     logits_full = torch.cat(chunks, dim=0)
+    require_finite(logits_full, "Fourier diagnostic logits")
     logits_grid = logits_full.view(p, p, -1)  # (a, b, output class)
 
     # 2D DFT along (a, b) axes on raw logits AND softmax-invariant class-centered logits (Review #4 C3).
@@ -367,6 +388,7 @@ def compute_geometry_diagnostics(model: nn.Module) -> dict[str, float]:
 
     for p in model.parameters():
         w = p.detach().to(torch.float32)
+        require_finite(w, "weights in geometry diagnostic")
         w_sq = float(w.square().sum().item())
         sq_sum += w_sq
         n_params += p.numel()
@@ -471,8 +493,11 @@ def fit_float64_linear_probe(
 
     opt.step(_closure)
     with torch.no_grad():
-        tr_acc = float((F.linear(h_tr_n, w_probe).argmax(dim=-1) == y_tr).float().mean().item())
-        te_acc = float((F.linear(h_te_n, w_probe).argmax(dim=-1) == y_te).float().mean().item())
+        train_scores, test_scores = F.linear(h_tr_n, w_probe), F.linear(h_te_n, w_probe)
+        require_finite(train_scores, "training probe logits")
+        require_finite(test_scores, "held-out probe logits")
+        tr_acc = float((train_scores.argmax(dim=-1) == y_tr).float().mean().item())
+        te_acc = float((test_scores.argmax(dim=-1) == y_te).float().mean().item())
     if was_train:
         model.train()
     return {"probe_train_acc": tr_acc, "probe_test_acc": te_acc}

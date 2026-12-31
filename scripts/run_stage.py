@@ -22,6 +22,7 @@ from fastgrok.config import (
     TaskConfig,
     TrainConfig,
 )
+from fastgrok.metrics import invalid_evaluation_index
 from fastgrok.pipeline import run_experiment
 
 
@@ -4120,6 +4121,20 @@ def run_stage(
         out_path = Path(cfg.train.results_dir) / cfg.stage / f"{cfg.run_id}.json"
         if skip_existing and out_path.exists():
             summary = json.loads(out_path.read_text(encoding="utf-8"))
+            # Keep original archival bytes untouched. Legacy argmax can yield
+            # a finite-looking accuracy even when all class logits were NaN.
+            history = summary["eval_history"]
+            invalid = invalid_evaluation_index(history)
+            if invalid is not None:
+                step = history[invalid]["step"]
+                print(f"[{idx}/{len(configs)}] SKIP-EXISTING {cfg.run_id} | "
+                      f"numerical_failure at step {step}. See {out_path}", flush=True)
+                results.append({
+                    "status": "numerical_failure", "run_id": cfg.run_id, "stage": cfg.stage,
+                    "failed_step": step, "reason": "Nonfinite archived evaluation",
+                    "failure_path": str(out_path), "eval_history": history[:invalid],
+                })
+                continue
             stab = summary["stability"]
             print(
                 f"[{idx}/{len(configs)}] SKIP-EXISTING {cfg.run_id} | "
@@ -4131,6 +4146,11 @@ def run_stage(
 
         print(f"[{idx}/{len(configs)}] RUNNING {cfg.run_id} ({cfg.method_label})...", flush=True)
         summary = run_experiment(cfg)
+        if summary.get("status") == "numerical_failure":
+            print(f"[{idx}/{len(configs)}] {cfg.run_id} | numerical_failure at step "
+                  f"{summary['failed_step']} ({summary['reason']}). See {summary['failure_path']}", flush=True)
+            results.append(summary)
+            continue
         stab = summary["stability"]
         w_str = f"{stab['w_sustained_99']:.2f}s" if stab["w_sustained_99"] is not None else "DNF"
         print(
@@ -4152,7 +4172,9 @@ def main() -> None:
     parser.add_argument("--only", type=str, default=None, help="Optional substring filter on run_id.")
     parser.add_argument("--no-skip", action="store_true", help="Re-run even if result JSON already exists.")
     args = parser.parse_args()
-    run_stage(args.stage, dashboard_url=args.dashboard_url, only=args.only, skip_existing=not args.no_skip)
+    results = run_stage(args.stage, dashboard_url=args.dashboard_url, only=args.only, skip_existing=not args.no_skip)
+    if any(record.get("status") == "numerical_failure" for record in results):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ from fastgrok.trainer import run_training_loop
 
 
 def run_experiment(cfg: ExperimentConfig) -> dict[str, Any]:
-    """Execute one complete reproducible experiment end-to-end and return summary dict."""
+    """Return a run summary or a numerical_failure record without stability scores."""
     load_env_defaults()
     device = configure_determinism_and_precision(cfg.train.seed, cfg.train.device)
 

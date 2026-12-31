@@ -11,6 +11,7 @@ import logging
 import math
 import time
 import urllib.request
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -31,13 +32,14 @@ from fastgrok.metrics import (
     compute_stability_metrics,
     estimate_step_flops,
     fit_float64_linear_probe,
+    require_finite,
 )
 from fastgrok.optimizers import CompositeOptimizer
 
 
 def _setup_file_logger(run_id: str, log_dir: Path) -> tuple[logging.Logger, Path]:
     log_dir.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     log_path = log_dir / f"{run_id}_{ts}.log"
     logger = logging.getLogger(f"fastgrok.{run_id}.{ts}")
     logger.setLevel(logging.INFO)
@@ -50,11 +52,21 @@ def _setup_file_logger(run_id: str, log_dir: Path) -> tuple[logging.Logger, Path
     return logger, log_path
 
 
+def _strict_json(payload: Any, label: str, *, indent: int | None = None) -> str:
+    """Python otherwise emits NaN/Infinity. https://docs.python.org/3/library/json.html"""
+    try:
+        return json.dumps(payload, allow_nan=False, indent=indent)
+    except ValueError as exc:
+        if "Out of range float values" not in str(exc):
+            raise
+        raise FloatingPointError(f"Nonfinite value in {label}") from exc
+
+
 def _post_telemetry(url: Optional[str], payload: dict[str, Any]) -> None:
     if not url:
         return
+    body = _strict_json(payload, "dashboard telemetry").encode("utf-8")
     try:
-        body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             f"{url.rstrip('/')}/api/event",
             data=body,
@@ -98,7 +110,9 @@ def sample_predictions(
     x = dataset.test_inputs[:n]
     y = dataset.test_targets[:n]
     logits = predict_logits(model, x, loss_cfg=loss_cfg)
+    require_finite(logits, "sample logits")
     probs = prediction_probabilities(logits, loss_cfg)
+    require_finite(probs, "sample probabilities")
     # Stable sort breaks prediction ties in the same order as argmax during evaluation.
     top_idx = logits.argsort(dim=-1, descending=True, stable=True)[:, :3]
     top_p = probs.gather(-1, top_idx)
@@ -136,7 +150,9 @@ def _training_accuracy(
         correct = 0
         for i in range(0, len(dataset.train_inputs), chunk_size):
             batch = slice(i, i + chunk_size)
-            predicted = predict_logits(model, dataset.train_inputs[batch], loss_cfg).argmax(-1)
+            scores = predict_logits(model, dataset.train_inputs[batch], loss_cfg)
+            require_finite(scores, "training monitor logits")
+            predicted = scores.argmax(-1)
             correct += int((predicted == dataset.train_targets[batch]).sum().item())
         return correct / len(dataset.train_inputs)
     finally:
@@ -202,7 +218,7 @@ def _save_checkpoint_bundle(
     torch.save({**comp_opt.state_dict(), "stream_state": stream_state}, opt_path)
     meta_path = ckpt_base.with_suffix(".meta.json")
     meta_path.write_text(
-        json.dumps(
+        _strict_json(
             {
                 "run_id": cfg.run_id,
                 "config": cfg.to_dict(),
@@ -214,11 +230,18 @@ def _save_checkpoint_bundle(
                 "mech_history": mech_history,
                 "collapse_probe": collapse_probe,
             },
-            indent=2,
+            "checkpoint metadata", indent=2,
         ),
         encoding="utf-8",
     )
     return ckpt_base
+
+
+@dataclass
+class _Attempt:
+    """Retain the current step and only fully validated evaluations if the run fails."""
+    step: int = 0
+    evaluations: list[dict[str, Any]] = field(default_factory=list)
 
 
 def run_training_loop(
@@ -228,8 +251,48 @@ def run_training_loop(
     comp_opt: CompositeOptimizer,
     device: torch.device,
 ) -> dict[str, Any]:
-    """Execute training, stability-aware evaluation, mechanistic diagnostics, and export."""
+    """Return a completed summary or an explicitly separate numerical failure."""
     logger, log_path = _setup_file_logger(cfg.run_id, Path(cfg.train.log_dir))
+    attempt = _Attempt()
+    try:
+        return _train_and_export(cfg, model, dataset, comp_opt, device, logger, log_path, attempt)
+    except (FloatingPointError, torch.linalg.LinAlgError) as exc:
+        # A failed retry must never replace a valid earlier result or checkpoint.
+        path = Path(cfg.train.results_dir) / "failed_attempts" / cfg.stage / f"{log_path.stem}.json"
+        logger.error("numerical_failure step=%d reason=%s record=%s", attempt.step, exc, path)
+        failure = {
+            "status": "numerical_failure", "run_id": cfg.run_id, "stage": cfg.stage,
+            "failed_step": attempt.step, "reason": str(exc), "config": cfg.to_dict(),
+            "effective_device": device.type, "log_path": str(log_path),
+            "failure_path": str(path), "eval_history": attempt.evaluations,
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        encoded = _strict_json(failure, "failure record", indent=2)
+        with path.open("x", encoding="utf-8") as file:
+            file.write(encoded)
+        _post_telemetry(cfg.train.live_dashboard_url, {
+            "type": "numerical_failure", "run_id": cfg.run_id,
+            "step": attempt.step, "reason": str(exc),
+        })
+        return failure
+    finally:
+        comp_opt.cleanup()
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            handler.close()
+
+
+def _train_and_export(
+    cfg: ExperimentConfig,
+    model: nn.Module,
+    dataset: DatasetBundle,
+    comp_opt: CompositeOptimizer,
+    device: torch.device,
+    logger: logging.Logger,
+    log_path: Path,
+    attempt: _Attempt,
+) -> dict[str, Any]:
+    """Run the numerical work without packaging a failed attempt as a completion."""
     logger.info("Starting run_id=%s method=%s track=%s seed=%d", cfg.run_id, cfg.method_label, cfg.track, cfg.train.seed)
     logger.info("Config: %s", cfg.to_json())
 
@@ -292,7 +355,7 @@ def run_training_loop(
 
     # Resume cleanly from saved pure-tensor weights + optimizer + JSON metadata (Review #2 C10).
     start_step = 0
-    eval_history: list[dict[str, Any]] = []
+    eval_history = attempt.evaluations
     mech_history: list[dict[str, Any]] = []
     train_wall_s = 0.0
     stream_state = None
@@ -302,6 +365,8 @@ def run_training_loop(
         meta_p = ckpt_p.with_suffix(".meta.json")
         opt_p = ckpt_p.with_suffix(".opt.pt")
         meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        attempt.step = int(meta["step"])
+        _strict_json(meta, "resume metadata")
         prior = ExperimentConfig.from_dict(meta["config"])
         if (prior.model, prior.task, prior.loss, prior.optimizer, prior.train.seed) != (
             cfg.model, cfg.task, cfg.loss, cfg.optimizer, cfg.train.seed
@@ -318,7 +383,7 @@ def run_training_loop(
         start_step = int(meta["step"])
         if comp_opt.step_idx != start_step or start_step >= cfg.train.total_budget:
             raise ValueError("Inconsistent checkpoint step or continuation budget")
-        eval_history = list(meta["eval_history"])
+        eval_history.extend(meta["eval_history"])
         mech_history = list(meta["mech_history"])
         train_wall_s = float(meta["train_wall_s"])
         collapse_probe_result = meta.get("collapse_probe")
@@ -332,16 +397,22 @@ def run_training_loop(
             xb = dataset.train_inputs[i : i + 2048]
             yb = dataset.train_targets[i : i + 2048]
             lg = predict_logits(model, xb, loss_cfg=cfg.loss)
-            tr_corr += int((lg.argmax(dim=-1) == yb).sum().item())
+            require_finite(lg, "training logits")
             tr_loss_sum += float(float64_cross_entropy(lg, yb).item()) * len(yb)
+            if not math.isfinite(tr_loss_sum):
+                raise FloatingPointError("Nonfinite training loss during evaluation")
+            tr_corr += int((lg.argmax(dim=-1) == yb).sum().item())
         te_corr, te_loss_sum = 0, 0.0
         n_test = len(dataset.test_inputs)
         for i in range(0, n_test, 2048):
             xb = dataset.test_inputs[i : i + 2048]
             yb = dataset.test_targets[i : i + 2048]
             lg = predict_logits(model, xb, loss_cfg=cfg.loss)
-            te_corr += int((lg.argmax(dim=-1) == yb).sum().item())
+            require_finite(lg, "test logits")
             te_loss_sum += float(float64_cross_entropy(lg, yb).item()) * len(yb)
+            if not math.isfinite(te_loss_sum):
+                raise FloatingPointError("Nonfinite test loss during evaluation")
+            te_corr += int((lg.argmax(dim=-1) == yb).sum().item())
         model.train()
         rec = {
             "step": step,
@@ -353,6 +424,7 @@ def run_training_loop(
             "test_loss_fp64": float(te_loss_sum) / float(n_test),
             "trigger": trigger_reason,
         }
+        _strict_json(rec, "evaluation")
         eval_history.append(rec)
         return rec
 
@@ -475,6 +547,7 @@ def run_training_loop(
     chunk_t0 = time.perf_counter()
 
     for step in range(start_step + 1, cfg.train.total_budget + 1):
+        attempt.step = step
         actual_steps_executed = step
         is_mech_step = cfg.train.mech_eval_every > 0 and (
             (step % cfg.train.mech_eval_every == 0)
@@ -484,6 +557,9 @@ def run_training_loop(
 
         if cuda_graph is not None:
             cuda_graph.replay()
+            # The captured loss buffer is refreshed on replay. Keep the host
+            # check outside capture, before scoring or publishing this step.
+            require_finite(loss, "training loss on graph replay")
             comp_opt.step_idx += 1
         else:
             bx, by = _next_batch()
@@ -495,6 +571,7 @@ def run_training_loop(
             else:
                 logits = forward_fn(bx)
                 loss = compute_loss(logits, by, cfg.loss)
+            require_finite(loss, "training loss")
             loss.backward()
 
             # Review #2 M2: capture raw unmutated cos(grad, W) BEFORE comp_opt.step() mutates p.grad/W!
@@ -508,8 +585,6 @@ def run_training_loop(
                 chunk_t0 = time.perf_counter()
 
             comp_opt.step()
-            if effective_mode == "eager_reference":
-                _ = loss.item()
 
         do_cadence = _should_eval(step, cfg, early_stop_target)
         if do_cadence or is_mech_step or memorized:
@@ -581,6 +656,7 @@ def run_training_loop(
                     tr_lg = predict_logits(model, dataset.train_inputs[: min(1024, n_train)], loss_cfg=cfg.loss)
                 ce_err = compute_ce_zero_sum_error(tr_lg, dataset.train_targets[: min(1024, n_train)])
                 mech_rec = {"step": step, **geom, **ce_err, **{k: v for k, v in fourier.items() if k != "embed_spectrum"}}
+                _strict_json(mech_rec, "diagnostics")
                 mech_history.append(mech_rec)
                 _post_telemetry(
                     cfg.train.live_dashboard_url,
@@ -631,8 +707,6 @@ def run_training_loop(
         else None
     )
 
-    comp_opt.cleanup()
-
     summary = {
         "run_id": cfg.run_id,
         "stage": cfg.stage,
@@ -661,6 +735,8 @@ def run_training_loop(
         "mech_history": mech_history,
     }
 
+    # Validate nested diagnostics before emitting success, weights or a result.
+    encoded = _strict_json(summary, "final summary", indent=2)
     logger.info("=== FINAL SUMMARY run_id=%s ===", cfg.run_id)
     logger.info(
         "T_train99=%s | T_first95=%s | T_first99=%s | T_sust95=%s | T_sust99=%s | W_sust99=%s | ms/step=%.3f | collapses=%d",
@@ -679,7 +755,7 @@ def run_training_loop(
     res_dir = Path(cfg.train.results_dir) / cfg.stage
     res_dir.mkdir(parents=True, exist_ok=True)
     res_path = res_dir / f"{cfg.run_id}.json"
-    res_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    res_path.write_text(encoded, encoding="utf-8")
     summary["result_path"] = str(res_path)
 
     if cfg.train.save_checkpoint:
