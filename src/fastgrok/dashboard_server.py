@@ -1,14 +1,7 @@
-"""Real-time FastAPI + SSE training, inference, and hardware telemetry dashboard server.
+"""Loopback FastAPI monitor for telemetry, archived replay and trusted local weights.
 
-Global context:
-    Hardened against Review #2 security & reliability findings:
-      - Confines `/api/infer` checkpoint paths strictly inside a resolved `checkpoint_root`
-        directory (blocks `..`, absolute paths outside root, and Windows UNC paths).
-      - Loads weights exclusively via `torch.load(..., weights_only=True)` from pure-tensor
-        `.pt` files paired with plain JSON `.meta.json` config metadata (zero Pickle RCE!).
-      - Computes exact task-aware ground truth across mod-add, mod-sub, mod-div, and S5.
-      - Uses sync `def` route for blocking inference (runs in Starlette threadpool, never
-        stalls SSE event streams) and bounds per-client SSE queues (`maxsize=256`).
+Use the same decision rule as the trainer. The held-out samples and the manually
+entered query are reported separately because the latter can be in the train set.
 """
 
 from __future__ import annotations
@@ -21,10 +14,11 @@ from typing import Any, Optional
 
 import torch
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 
 from fastgrok.config import ExperimentConfig, configure_determinism_and_precision
 from fastgrok.data import build_dataset
+from fastgrok.losses import prediction_probabilities, predict_logits
 from fastgrok.models import build_model
 from fastgrok.trainer import sample_predictions
 
@@ -33,7 +27,7 @@ UI_HTML_PATH = PROJECT_ROOT / "ui" / "live_dashboard.html"
 
 
 def _resolve_safe_checkpoint(raw_path: str, checkpoint_root: Path) -> Path:
-    """Resolve `raw_path` strictly under `checkpoint_root` with `.pt` suffix (Review #2 C10)."""
+    """Resolve a model path under the configured root, excluding optimizer files."""
     if not raw_path or raw_path.startswith("\\\\") or raw_path.startswith("//"):
         raise PermissionError("UNC and network paths are forbidden.")
     root = checkpoint_root.resolve()
@@ -59,6 +53,11 @@ def create_app(checkpoint_root: Optional[Path] = None) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     async def index() -> str:
         return UI_HTML_PATH.read_text(encoding="utf-8")
+
+    @app.get("/docs/archive.js")
+    async def replay_data() -> FileResponse:
+        """Serve the same archived evaluations as the public explorer for local replay."""
+        return FileResponse(PROJECT_ROOT / "docs" / "archive.js", media_type="text/javascript")
 
     @app.get("/api/history")
     async def history() -> JSONResponse:
@@ -122,8 +121,9 @@ def create_app(checkpoint_root: Optional[Path] = None) -> FastAPI:
             _log(f"ERROR: checkpoint or metadata not found: {ckpt_path.name}")
             return JSONResponse({"ok": False, "logs": logs}, status_code=404)
 
-        a_val = int(body.get("a", 17))
-        b_val = int(body.get("b", 42))
+        a_val, b_val = body.get("a", 17), body.get("b", 42)
+        if type(a_val) is not int or type(b_val) is not int:
+            return JSONResponse({"ok": False, "error": "Enter two integers."}, status_code=422)
 
         _log(f"Reading JSON config metadata from {meta_path.name}...")
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -131,6 +131,13 @@ def create_app(checkpoint_root: Optional[Path] = None) -> FastAPI:
         device = configure_determinism_and_precision(0)
         _log(f"Building dataset ({cfg.task.name}, p={cfg.task.modulus}) on {device}...")
         dataset = build_dataset(cfg.task, device=device)
+        # A query must use the exact tokens entered. In particular 1 maps to 1 in
+        # modular division, and 0 is an invalid denominator rather than an alias for 1.
+        p = dataset.modulus
+        minimum_b = int(cfg.task.name == "mod_div_power")
+        if not (0 <= a_val < p and minimum_b <= b_val < p):
+            _log(f"Use a in [0, {p - 1}] and b in [{minimum_b}, {p - 1}] for {cfg.task.name}.")
+            return JSONResponse({"ok": False, "error": logs[-1], "logs": logs}, status_code=422)
         _log(f"Instantiating {cfg.model.name} ({cfg.model.num_layers}L, d={cfg.model.d_model})...")
         model = build_model(cfg.model, dataset.vocab_size, dataset.num_classes, dataset.seq_len, device)
         _log(f"Safely loading weights (weights_only=True) from {ckpt_path.name}...")
@@ -139,32 +146,29 @@ def create_app(checkpoint_root: Optional[Path] = None) -> FastAPI:
         model.eval()
         _log(f"Weights loaded successfully ({len(weights)} tensors). Running forward pass...")
 
-        p = dataset.modulus
-        a_mod = a_val % p
-        b_mod = (1 + (b_val % (p - 1))) if cfg.task.name == "mod_div_power" else (b_val % p)
-        if dataset.seq_len == 3:
-            inp = torch.tensor([[a_mod, b_mod, p]], dtype=torch.long, device=device)
-        else:
-            inp = torch.tensor([[a_mod, p + 1, b_mod, p]], dtype=torch.long, device=device)
-
-        # Look up exact task-aware ground truth directly from dataset.all_inputs / all_targets.
-        matches = (dataset.all_inputs == inp).all(dim=-1).nonzero(as_tuple=False)
-        gt = int(dataset.all_targets[matches[0, 0]].item()) if len(matches) > 0 else -1
+        # Both prompt formats end with the second operand followed by '='.
+        inputs = dataset.all_inputs
+        index = ((inputs[:, 0] == a_val) & (inputs[:, -2] == b_val)).nonzero().item()
+        inp = inputs[index : index + 1]
+        gt = int(dataset.all_targets[index])
+        split = "train" if bool(dataset.train_mask[index]) else "held out"
 
         with torch.no_grad():
-            logits = model(inp)
-            probs = torch.softmax(logits[0].to(torch.float64), dim=-1)
-            top_p, top_i = torch.topk(probs, k=min(5, probs.shape[-1]))
-        pred = int(top_i[0].item())
-        _log(f"Result: {dataset.format_example(inp[0], gt, pred=pred)} (p={float(top_p[0]):.6f})")
+            logits = predict_logits(model, inp, cfg.loss)
+            probs = prediction_probabilities(logits, cfg.loss)[0]
+            top_i = probs.argsort(stable=True, descending=True)[:5]
+            top_p = probs[top_i]
+        pred = int(logits[0].argmax().item())
+        _log(f"Result ({split}): {dataset.format_example(inp[0], gt, pred=pred)} (p={float(probs[pred]):.6f})")
         return JSONResponse(
             {
                 "ok": True,
                 "ground_truth": gt,
+                "split": split,
                 "prediction": pred,
                 "correct": pred == gt,
                 "top5": [{"class": int(top_i[k]), "prob": float(top_p[k])} for k in range(top_i.shape[-1])],
-                "batch_samples": sample_predictions(model, dataset, num_samples=6),
+                "batch_samples": sample_predictions(model, dataset, num_samples=6, loss_cfg=cfg.loss),
                 "logs": logs,
             }
         )
