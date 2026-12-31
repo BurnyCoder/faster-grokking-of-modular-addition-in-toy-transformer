@@ -1,5 +1,5 @@
 """Hand-computed edge cases for the independent, model-free reanalysis."""
-from scripts.audit_archive import reconstruct
+from scripts.audit_archive import reconstruct, failure_step
 
 
 def history(values):
@@ -30,3 +30,10 @@ def test_transient_success_and_no_training_success():
     assert result["t_sustained_99"] == 0
     assert result["dnf_tr"] and not result["dnf_te"]
     assert result["collapsed"] and result["horizon_collapse_count"] == 0
+
+
+def test_finite_accuracy_cannot_rescue_invalid_loss():
+    rows = [dict(v,train_loss_fp64=0.,test_loss_fp64=0.) for v in history([.2,.3])]
+    assert failure_step(rows) is None
+    rows[-1]["test_loss_fp64"] = float("nan")
+    assert failure_step(rows) == 1

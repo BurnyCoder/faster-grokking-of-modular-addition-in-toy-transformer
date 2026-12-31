@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 from itertools import groupby
 import json
+import math
 from pathlib import Path
 from statistics import median, mean
 
@@ -50,6 +51,12 @@ def reconstruct(history, budget, horizon):
                 horizon_collapse_count=sum(v["test_acc"] < .95 for v in within))
 
 
+def failure_step(history):
+    """Keep the original non-finisher but never publish argmax scores from NaN logits."""
+    return next((v["step"] for v in history if not all(
+        math.isfinite(v[k]) for k in ("train_loss_fp64","test_loss_fp64"))),None)
+
+
 def summarize(path):
     """Retain the complete configuration identity while excluding seed and human labels."""
     raw = path.read_bytes()
@@ -58,6 +65,7 @@ def summarize(path):
     t, task, opt = c["train"], c["task"], c["optimizer"]
     b, h = t["search_budget"], t["stability_horizon"]
     history = r["eval_history"]
+    failure = failure_step(history)
     m = reconstruct(history, b, h)
     differences = [k for k, v in r["stability"].items() if k not in m or v != m[k]]
     steps = {v["step"] for v in history}
@@ -83,7 +91,8 @@ def summarize(path):
                 seed=t["seed"], method=r["method_label"], optimizer=opt["name"], loss=c["loss"]["name"],
                 search=b, horizon=h, first=m["t_first_99"], sustained=m["t_sustained_99"],
                 wall=m["w_sustained_99"], train=m["t_train_99"], collapse=m["collapse_episodes_after_99"],
-                final=m["final_test_acc"], steps=end, source=path.relative_to(ROOT).as_posix(),
+                final=m["final_test_acc"] if failure is None else None, numerical_failure_step=failure,
+                steps=end, source=path.relative_to(ROOT).as_posix(),
                 discrepancies=differences, group=key, restricted=m["rmst_99"], evaluations=len(steps),
                 triggers=sum(x["trigger"]=="train_drop" for x in history), log=log.name,
                 stopped_early=end < b+h, train_seconds=r["total_train_wall_s"],
@@ -115,6 +124,7 @@ def main():
     groups = aggregate(rows)
     extra = sorted({p.name for p in ROOT.glob("logs/S*.log")} - {r["log"] for r in rows})
     summary = dict(runs=len(rows), stages=Counter(r["stage"] for r in rows),
+                   numerical_failures=sum(r["numerical_failure_step"] is not None for r in rows),
                    seeds=Counter(r["seed"] for r in rows), horizons=Counter(r["horizon"] for r in rows),
                    evaluations=sum(r["evaluations"] for r in rows), early=sum(r["stopped_early"] for r in rows),
                    failures=sum(r["sustained"] is None for r in rows),

@@ -7,6 +7,7 @@ error, never a request to silently choose another seed. No model is imported.
 from __future__ import annotations
 
 import json
+import math
 import os
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -57,6 +58,7 @@ ANCHORS = {
     "R": "S2-01_ctrl_random_label_candA",
     "O": "S4-03_ctrl_random_ortho_lr0.10_wd0.50",
     "SP": "S4-02_s5_ctrl_spherical_adamw_lr1e-3_wd0",
+    "OF": "S3-00_base_orthograd_sgd_lr0.1_mom0.9",
 }
 for suffix, task in (("D", "moddiv"), ("F", "s5")):
     for label, method in (("A", "candA_go_muon_pe5_clip1.75"),
@@ -86,12 +88,28 @@ class Study:
             if group["repeated"]:
                 raise ValueError(f"Repeated seed under {ident}")
             self.groups[label] = group
-            self.cells[label] = [self.rows[i] for i in group["ids"]]
+            self.cells[label] = sorted(
+                (self.rows[i] for i in group["ids"]), key=lambda r: r["seed"]
+            )
         self.first = sum(r["first"] is not None for r in self.rows.values())
         self.retained = sum(r["sustained"] is not None for r in self.rows.values())
         self.later = sum(r["sustained"] is not None and r["first"] != r["sustained"]
                          for r in self.rows.values())
         self.horizon = self.cells["B"][0]["horizon"]
+        self.endpoint_data = json.loads((ROOT / "results/audit/endpoints.json").read_bytes())
+        # A nonfinite loss invalidates later predictions even if argmax still returns a class.
+        bad = self.cells["OF"][0]
+        history = self.raw("OF")["eval_history"]
+        keys = ("train_loss_fp64", "test_loss_fp64")
+        self.failure = next(t["step"] for t in history if any(not math.isfinite(t[k]) for k in keys))
+        if bad["sustained"] is not None or not all(
+            math.isnan(t[k]) for t in history if t["step"] >= self.failure for k in keys
+        ):
+            raise ValueError("Check the archived numerical failure")
+        lr = self.raw("OF")["config"]["optimizer"]["lr"]
+        self.failure_message = (f"OrthoGrad + SGD (rate {lr:g}, seed {bad['seed']}) recorded NaN "
+                                f"on both losses from step {self.failure:,}. This numerical failure "
+                                "invalidates its final predictions.")
 
     @lru_cache(maxsize=None)
     def raw(self, label, i=0):
@@ -294,6 +312,11 @@ def overview(p, d):
     p.p("Our contribution is a comparison of combinations of existing updates, losses and "
         "constraints in a shared training program. We separate observed screening advantages "
         "from confirmatory evidence. A faster curve alone cannot identify the cause of the gap.")
+    p.cap(link("https://burnycoder.github.io/faster-grokking-of-modular-addition-in-toy-transformer/",
+               "Interactive curves and predictions") + "     /     " +
+          link(f"{REPO}/blob/main/assets/publication/comparison.gif", "Animated comparison") +
+          "     /     " + link(f"{REPO}/blob/main/reports/generated/configurations.md",
+                               "All configurations"))
 
 
 def methods(p, d):
@@ -311,19 +334,19 @@ def methods(p, d):
     for key, name in (("B", "Add · one layer"), ("AP", "Add · two layers"), ("A30", "Add · two layers"),
                       ("AD", "Division"), ("AF", "Composition")):
         r = d.cells[key][0]
-        n = r["modulus"] if key != "AF" else 120
+        n = r["modulus"]
         count = n * (n - int(key == "AD"))
         train = int(count*r["fraction"])
         rows.append([name, n, f"{r['fraction']:.0%}", f"{train:,}", f"{count-train:,}",
                      r["batch"] or "full", f"{d.raw(key)['num_parameters']:,}"])
     p.table(["Table 1 · Task", "Order", "Train %", "Train", "Held out", "Batch", "Weights"],
             rows, [126,49,63,59,64,58,85], size=8.4)
-    p.cap("Order gives the modulus or number of permutations. Division excludes zero denominators. "
+    p.cap("Order gives the modulus or number of permutations. Division computes a · b⁻¹ for nonzero b. "
           "Composition applies the left input first. Parameter counts are archived model totals.")
     p.p("The one-layer model follows the bias-free Janati variant [3]. Nanda et al. [2] include "
         "feed-forward biases in their equations. Our two-layer model adds attention to the original "
         "residual stream. The released Grokfast block [4] instead adds it to the normalized input. "
-        "The original OpenAI block [1] normalizes after addition. Equal depth or parameter count "
+        "The original OpenAI block [13] normalizes after addition. Equal depth or parameter count "
         "cannot establish direct replication. The two-layer head includes special-token competitors.")
     p.p("For addition, a reversed pair may appear in training. The test measures completion of "
         "missing ordered entries in a known table. Division tests order sensitivity. Permutation "
@@ -337,14 +360,14 @@ def updates(p, d):
         "act on hidden matrices, including a combined query, key and value projection. AdamW "
         "updates the remaining parameters. The shorthand PE5 denotes five polynomial iterations "
         "of Polar Express [5] applied to a normalized matrix. It approximates the polar map "
-        "P(M) = UVᵀ for a singular value decomposition M = UΣVᵀ. A finite polynomial and an "
+        "P(M) = UVᵀ for a full-rank matrix with thin decomposition M = UΣVᵀ. A finite polynomial and an "
         "exact decomposition can act differently, especially on nearly singular inputs.")
     p.h("3.1   Candidate A · curvature and clipping")
     p.p("Following the matched mapping of Che [6], use regularized second moments of inputs "
         "and output gradients. Let R and L be their inverse fourth roots, respectively, and M "
         "the momentum lookahead. For an m by n weight matrix the local update uses")
-    p.eq("D = L · PE5(L M R) · R,       U = √min(m,n) · D / ‖D‖F.")
-    p.p("The code guards small norms. It scales U by √max(1,m/n), applies decoupled weight "
+    p.eq("D = L · PE5(L M R) · R,       U = √(min(m,n)) · D / ‖D‖<sub>F</sub>.")
+    p.p("The code guards small norms. It scales U by √(max(1,m/n)), applies decoupled weight "
         "decay and clips eligible decoder rows after the optimizer step. With radius c, a row "
         "w becomes w · min(1,c/‖w‖) for nonzero w. Input moments are refreshed periodically. "
         "The backward statistic is trace-normalized before smoothing. This changes the relative "
@@ -360,6 +383,11 @@ def updates(p, d):
         "projection follows PE5. This implementation need not satisfy the assumptions of the "
         "idealized convergence result in [7]. A matching nominal weight decay is insufficient "
         "for matching radial shrinkage to plain Muon.")
+    cfg = d.raw("B")["config"]["optimizer"]
+    p.p(f"For the one-layer B comparison the angular multiplier is one through update "
+        f"{cfg['angular_warmup']}, then (1 + {cfg['angular_c']} · (t − {cfg['angular_warmup']}))"
+        f"<super>−{cfg['angular_p']:g}</super> at update t. It multiplies the current learning rate "
+        "and the same aspect factor as in A.")
     p.h("3.3   The loss and its precision")
     p.p("For class scores z and answer y, the selected recipes use a cancellation-resistant "
         "expression for cross-entropy [8]. It follows by factoring exp(z<sub>y</sub>) out of the denominator.")
@@ -427,6 +455,8 @@ def results(p,d):
     p.table(["Table 2 · Stage","Runs","First","Sustained","DNF","Collapse"],rows,[120,65,66,100,60,93],size=8.5)
     p.cap("Each cell counts runs, not evaluations. A failure to reach 99% by the search deadline and "
           "a later failure to retain it both count as DNF. Totals include all saved configurations.")
+    p.p(d.failure_message + " " + link(f"{REPO}/blob/{d.rev}/" + d.cells["OF"][0]["source"],
+        "Counted as DNF") + ".", 9.4)
     p.h("5.1   Selected comparisons with every available seed")
     labels = [("1L · 30%", [("A","A · Go + clip"),("B","B · Angular"),("M","Muon"),("S","SOAP"),
                             ("W","AdamW"),("WC","AdamW + clip"),("C","Cautious Muon")]),
@@ -546,20 +576,26 @@ def inference(p,d):
     p.page("8   Uncertainty and registered hypotheses")
     p.h("8.1   Why this is a screen")
     n = len(d.seeds)
-    diffs = [m["sustained"]-b["sustained"] for b,m in zip(d.cells["B"],d.cells["M"],strict=True)]
+    diffs = []
+    for seed, b, m in zip(d.seeds, d.cells["B"], d.cells["M"], strict=True):
+        if not (seed == m["seed"] == b["seed"] and b["sustained"] < m["sustained"]):
+            raise ValueError(f"Revisit the example of all positive differences at seed {seed}")
+        diffs.append(m["sustained"] - b["sustained"])
     p.p(f"The one-layer B variant reached the criterion earlier than Muon by "
-        f"{', '.join(f'{v:,}' for v in diffs)} steps in ascending seed order. The seed "
+        f"{' / '.join(f'{v:,}' for v in diffs)} steps in ascending seed order. The seed "
         "changes both initialization and split. Each seed contributes one paired contrast. "
         f"The {d.summary['evaluations']:,} evaluation records are repeated measurements on "
         "training trajectories. Treating them as independent observations would lead to "
         "unjustifiably narrow intervals.")
     p.p(f"Under a hypothetical fixed comparison with independent, equiprobable signs and no ties, "
         f"all {n} differences pointing the same way gives a two-sided exact sign probability of "
-        f"2 / 2<super>{n}</super> = {2/2**n:.2f}. Even if the setting had been fixed in advance, "
-        f"zero observed failures in {n} independent trials would give a one-sided 95% exact "
+        f"2 / 2<super>{n}</super> = {2/2**n:.2f}. With independent trials at a fixed win probability, "
+        f"the two-sided exact 95% interval for that probability is [{.025**(1/n):.3f}, 1]. "
+        f"Similarly, zero failures in {n} independent trials would give a one-sided 95% exact "
         f"upper failure bound of 1 − 0.05<super>1/{n}</super> = {1-.05**(1/n):.1%} [11]. "
-        "These calculations illustrate resolution. Selection on the same splits invalidates "
-        "a confirmatory interpretation of either calculation.")
+        "These calculations illustrate the uncertainty. See the "
+        + link(f"{REPO}/blob/main/reports/generated/paired.md", "paired results") +
+        " for every benchmark. Selection on the same splits prevents confirmatory inference.")
     p.h("8.2   Decisions against the registered criteria [P]")
     for name, verdict, reason in [
         ("H1 · Fewer updates", "Unconfirmed",
@@ -591,6 +627,22 @@ def inference(p,d):
           "crossing changes the outcome scale. Publish restricted means and failure counts alongside "
           "any registered penalty analysis. See the " +
           link(f"{REPO}/blob/main/reports/standardized-methods-review.md","methods guide") + ".")
+    p.h("8.3   Does reversing a training example explain the results?")
+    scored = {r["id"]: r for r in d.endpoint_data["checkpoints"]}
+    one = d.cells["B"][0]
+    pair = [d.cells[k][1] for k in ("AP", "BP")]
+    seen = scored[one["id"]]["reverse_seen"]
+    unseen = scored[one["id"]]["reverse_unseen"]
+    held = scored[pair[0]["id"]]["reverse_unseen"]
+    if pair[0]["seed"] != pair[1]["seed"] or held != scored[pair[1]["id"]]["reverse_unseen"]:
+        raise ValueError("Check the matched two-layer reversal comparison")
+    p.p(f"On seed {one['seed']} the one-layer B checkpoint classified "
+        f"{seen['correct']:,}/{seen['n']:,} held-out sums correctly with a reversed training partner "
+        f"and {unseen['correct']:,}/{unseen['n']:,} without. With half the table and two layers, "
+        f"A and B each scored {held['correct']:,}/{held['n']:,} without such a partner on seed "
+        f"{pair[0]['seed']}. Simple reversal alone cannot account for these final predictions. "
+        "This check leaves open how the models learned the operation and when they first "
+        "succeeded on those subsets (Appendix A).", 9.7)
 
 
 def appendix(p,d):
@@ -620,28 +672,29 @@ def appendix(p,d):
         "the logged evaluations and finds the next score below the threshold after each potential "
         "onset. It verifies the follow-up, ordering, cadence and reported fields independently "
         "of the training metric. This checks internal consistency, not an exact replay of training.")
-    checks = ROOT / "results/audit/endpoints.json"
-    if checks.exists():
-        a = json.loads(checks.read_text(encoding="utf-8"))
-        scored = a["checkpoints"]
-        mismatch = sum(any(r[k]["difference"] for k in ("train","test")) for r in scored)
-        m = [r for r in scored if "reverse_unseen" in r]
-        p.h("A.2   Independent CPU checks")
-        p.p(f"Independent operand enumeration checked {len(a['splits'])} split definitions and "
-            f"{a['examples']:,} saved example labels. On {len(scored)} available checkpoints, "
-            f"{mismatch} differed from the archived count correct on at least one split. "
-            f"Of these checkpoints, {len(m)} addition models also have held-out results split "
-            "by whether the reverse input was in training. A final checkpoint can corroborate an "
-            "endpoint but cannot recover an unobserved failure during training. "
-            + link(f"{REPO}/blob/main/results/audit/endpoints.json", "CPU evidence and denominators") + ".")
+    a = d.endpoint_data
+    scored = {r["id"]: r for r in a["checkpoints"]}
+    mismatch = sum(any(r[k]["difference"] for k in ("train","test")) for r in scored.values())
+    overlap = sum(s["ordered_overlap"] for s in a["splits"].values())
+    sample_errors = sum(len(r["example_mismatches"]) for r in scored.values())
+    p.h("A.2   Independent CPU checks")
+    p.p(f"Separate operand enumeration checked {len(a['splits'])} splits and {a['examples']:,} "
+        f"saved example labels, finding {overlap} overlapping ordered pairs. Of {len(scored)} "
+        f"available checkpoints, {mismatch} disagreed with the archived correct count on either "
+        f"split. Recomputed example predictions differed in {sample_errors} cases. The subset is "
+        "limited to saved models. Agreement of the counts cannot establish agreement on every "
+        "individual prediction. See the " + link(f"{REPO}/blob/main/results/audit/endpoints.json",
+        "checkpoint measurements") + ". Missing intermediate states cannot be checked this way.")
     p.h("Reproduction")
     p.p("Use the " + link(f"{REPO}/blob/main/docs/reproduction.md","environment and verification guide")
         + ". Run the archive reconstruction before regenerating the publications. The paper "
         "builder uses the audit index and raw per-run examples. Every seed group is anchored "
         "to an explicit configuration in the " + link(f"{REPO}/blob/main/scripts/build_paper.py","editable manuscript")
         + ". Rebuilding the figures and paper requires no inference. "
-        "For an exact replication claim, implement the intended upstream residual and "
-        "initialization rules, verify equivalence, then rerun all paired methods under those rules.")
+        "To test the Grokfast block, select power_architecture = grokfast in the "
+        + link(f"{REPO}/blob/main/src/fastgrok/config.py", "model configuration")
+        + ", match the remaining training choices and retrain every paired method. For the "
+        "embedding-only intervention, set scale_readout_with_embeddings = false explicitly.")
 
 
 def bibliography(p,d):
@@ -666,23 +719,24 @@ def bibliography(p,d):
     refs = [
         ("1","Power et al. (2022). Grokking. Generalization beyond overfitting on small algorithmic datasets.", "2201.02177"),
         ("2","Nanda et al. (2023). Progress measures for grokking via mechanistic interpretability.", "2301.05217"),
-        ("3","Janati et al. (2026). Post-grokking collapse at the representation-readout interface.", "2608.07436"),
-        ("4","Lee et al. (2024). Grokfast. Implementation of the decoder block.", "https://github.com/ironjr/grokfast/blob/main/main.py#L18-L42"),
-        ("5","Amsel et al. (2025). The Polar Express. Optimal matrix sign methods applied to Muon.", "2505.16932"),
-        ("6","Che (2026). Second-order Muon done right. Matched curvature and spectral geometry.", "2608.09763"),
+        ("3","Janati et al. (2026). Post-grokking collapse at the representation–readout interface in Muon-trained transformers.", "2608.07436"),
+        ("4","Lee et al. (2024). Grokfast. Implementation of the decoder block.", "https://github.com/ironjr/grokfast/blob/93b2248e351d4bb9e4dda8ac32a6999b8970404b/main.py#L16-L40"),
+        ("5","Amsel et al. (2026). The Polar Express. Optimal matrix sign methods and their application to the Muon algorithm.", "2505.16932"),
+        ("6","Che (2026). Second-order Muon done right. A principled marriage of spectral geometry and curvature.", "2608.09763"),
         ("7","Hübler et al. (2026). Muown implicitly performs angular step-size decay.", "2606.23637"),
         ("8","Barron et al. (2026). A fix for softmax and cross-entropy.", "2610.31642"),
         ("9","Prieto et al. (2025). Grokking at the edge of numerical stability.", "2501.04697"),
-        ("10","Hampton et al. (2026). Dissecting geometric constraints in grokking.", "2611.03156"),
+        ("10","Hampton et al. (2026). Dissecting geometric constraints in grokking. Interaction-dependent acceleration in modular arithmetic.", "2611.03156"),
         ("11","SciPy. Exact binomial proportions and confidence limits.", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.binomtest.html"),
-        ("12","Volchkov and Rivlin. Clip to Grok. Weight norm clipping for accelerated generalization.", "https://github.com/NiftyliuS/cliptogrok"),
+        ("12","Volchkov and Rivlin. Clip to Grok. Weight norm clipping for accelerated generalization.", "https://github.com/NiftyliuS/cliptogrok/blob/ae365513f6c4795dc1c8adf2815314b48e5d6832/cliptogrok.pdf"),
+        ("13","OpenAI. Transformer block in the original grok repository.", "https://github.com/openai/grok/blob/main/grok/transformer.py#L187-L215"),
         ("P","Original registration and amendments, including hypotheses H1 to H6.",f"{REPO}/blob/{d.rev}/reports/preregistration.md"),
         ("D",f"Reconstructed run index with raw paths and hashes. Archive revision {d.rev[:10]}.",f"{REPO}/blob/main/docs/data/audit.json"),
         ("I","Archived implementation of the data, model, loss, optimizer, trainer and diagnostics.",f"{REPO}/tree/{d.rev}/src/fastgrok"),
     ]
     for key, title, source in refs:
         p.p(f"<b>[{key}]</b>   " + link(source if source.startswith("http") else arxiv+source,title),
-            8.15, "Sans", INK, 3.2)
+            8.5, "Sans", INK, 3.8)
     p.p("See the " + link(f"{REPO}/blob/main/reports/standardized-methods-review.md","methods guide")
         + " for signed-rank tests, paired binary outcomes and multiplicity, and the "
         + link(f"{REPO}/blob/main/reports/literature-review.md","literature review") + " for further sources.",
@@ -721,7 +775,12 @@ def main():
         "updates to stay at or above 99% in these comparisons. A first crossing can disappear. "
         f"Of {s['runs']} archived summaries across all tasks and budgets, {d.first} reached 99% "
         f"by the deadline and {d.retained} met their configured retention rule. "
-        f"{s['collapsed']} runs had an observed drop below 95% after a first 99% crossing.\n\n"
+        f"{s['collapsed']} runs had an observed drop below 95% after a first 99% crossing. "
+        f"{d.failure_message} [Failed run](../{d.cells['OF'][0]['source']}).\n\n"
+        f"The [CPU check](../results/audit/endpoints.json) covered "
+        f"{len(d.endpoint_data['splits'])} splits and {len(d.endpoint_data['checkpoints'])} saved "
+        "checkpoints. See §8.3 for accuracy on inputs whose reversal was also held out and the "
+        "[paired comparisons](generated/paired.md) for seed-level uncertainty.\n\n"
         "The same seeds informed selection and evaluation. Historical monitoring could miss brief "
         "failures and the two-layer model differs from the original Power and Grokfast implementations. "
         "The registered confirmation, causal and systems claims remain unresolved.\n\n"

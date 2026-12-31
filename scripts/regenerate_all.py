@@ -7,7 +7,7 @@ import subprocess
 import sys
 import json
 from audit_tables import Tables, caption
-from audit_archive import main as reconstruct
+from audit_archive import main as reconstruct, failure_step
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +32,13 @@ def load_all_results() -> list[dict[str, Any]]:
         data = json.loads(path.read_text(encoding="utf-8"))
         data["_source_path"] = path.relative_to(PROJECT_ROOT).as_posix()
         data["method_label"] = caption(data["method_label"])
+        data["numerical_failure_step"] = failure_step(data["eval_history"])
+        if data["numerical_failure_step"] is not None:
+            data["method_label"] += f" (numerical failure at update {data['numerical_failure_step']})"
+            data["final_fourier"] = {"applicable":False, "reason":"nonfinite logits"}
+            data["final_geometry"] = None
+            data["sample_predictions"] = []
+            data["stability"].update(final_test_acc=None, final_train_acc=None)
         for sample in data["sample_predictions"]:
             if data["config"]["task"]["name"].startswith("s5"):
                 import re
@@ -1001,6 +1008,7 @@ def main() -> None:
     compact = [
         {
             "run_id": r["run_id"],
+            "numerical_failure_step": r["numerical_failure_step"],
             "stage": r["stage"],
             "track": r["track"],
             "method_label": r["method_label"],
@@ -1017,7 +1025,7 @@ def main() -> None:
         }
         for r in records
     ]
-    (DOCS_DATA_DIR / "runs_summary.json").write_text(json.dumps(compact, indent=2), encoding="utf-8")
+    (DOCS_DATA_DIR / "runs_summary.json").write_text(json.dumps(compact, indent=2, allow_nan=False), encoding="utf-8")
 
     plot_stage1_diagnostics(records)
     plot_stage2_comparison(records)

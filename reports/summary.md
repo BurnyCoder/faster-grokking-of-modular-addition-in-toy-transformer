@@ -2,7 +2,9 @@
 
 Across screening seeds 101, 102, 103, the one-layer AngularMuown variant reached sustained 99% held-out accuracy in a median of 450 updates, versus 1,190 for Muon and 1,440 for the clipped Go-MUON variant. In the two-layer model trained on half the table, clipped Go-MUON took fewer updates than AngularMuown (160 versus 260) but more recorded training seconds to onset (24.01 versus 11.56).
 
-A sustained crossing requires every recorded evaluation for the next 5,000 updates to stay at or above 99% in these comparisons. A first crossing can disappear. Of 269 archived summaries across all tasks and budgets, 241 reached 99% by the deadline and 171 met their configured retention rule. 56 runs had an observed drop below 95% after a first 99% crossing.
+A sustained crossing requires every recorded evaluation for the next 5,000 updates to stay at or above 99% in these comparisons. A first crossing can disappear. Of 269 archived summaries across all tasks and budgets, 241 reached 99% by the deadline and 171 met their configured retention rule. 56 runs had an observed drop below 95% after a first 99% crossing. OrthoGrad + SGD (rate 0.1, seed 101) recorded NaN on both losses from step 960. This numerical failure invalidates its final predictions. [Failed run](../results/stage3/S3-00_base_orthograd_sgd_lr0.1_mom0.9_s101.json).
+
+The [CPU check](../results/audit/endpoints.json) covered 16 splits and 43 saved checkpoints. See §8.3 for accuracy on inputs whose reversal was also held out and the [paired comparisons](generated/paired.md) for seed-level uncertainty.
 
 The same seeds informed selection and evaluation. Historical monitoring could miss brief failures and the two-layer model differs from the original Power and Grokfast implementations. The registered confirmation, causal and systems claims remain unresolved.
 
