@@ -1,15 +1,13 @@
-"""Canonical toy Transformer architectures for modular-addition grokking.
+"""Toy Transformer architectures for modular-addition grokking.
 
 Global context:
-    Implements the two canonical Track 1A architectures verbatim (zero task-specific
-    shortcuts) plus clean Track 2 controlled geometric switches:
+    The historical architectures are:
       1. `NandaTransformer`: 1-layer causal ReLU decoder, no LayerNorm, bias-free
          projections (226,048 params for p=113, matching Janati et al. 2026
-         arXiv:2608.07436 / `Na00s/muon-grokking` and Nanda et al. 2023 arXiv:2301.05217).
+         arXiv:2608.07436 / `Na00s/muon-grokking`, inspired by Nanda et al. 2023).
       2. `PowerTransformer`: 2-layer Pre-LN causal GELU decoder (422,784 params for
-         p=97, matching Power et al. 2022 arXiv:2201.02177, `ironjr/grokfast`, and
-         `NiftyliuS/cliptogrok`), optimized with pre-allocated causal masks and fused
-         `F.scaled_dot_product_attention` while preserving exact parameter naming.
+         p=97). Its attention residual differs from both the original post-LN
+         Power model and the Grokfast block. See reports/reviews/technical-audit.md.
 """
 
 from __future__ import annotations
@@ -48,20 +46,29 @@ class CausalSelfAttention(nn.Module):
         and applies `out_proj`. Exposes `v` on request for R2G repulsion loss.
     Global context:
         Using `F.scaled_dot_product_attention` eliminates per-step mask allocation
-        found in `ironjr/grokfast` and `NiftyliuS/cliptogrok` while remaining bit-level
-        consistent (within float32 tolerance) with explicit masked softmax attention.
+        found in `ironjr/grokfast` and `NiftyliuS/cliptogrok`. Backend-specific
+        rounding can differ from explicit masked softmax attention.
     """
 
-    def __init__(self, d_model: int, num_heads: int, bias: bool = False) -> None:
+    def __init__(self, d_model: int, num_heads: int, bias: bool = False, mha_init: bool = False) -> None:
         super().__init__()
         if d_model % num_heads != 0:
             raise ValueError(f"d_model={d_model} must be divisible by num_heads={num_heads}")
         self.d_model = d_model
         self.num_heads = num_heads
         self.head_dim = d_model // num_heads
-        # Fused QKV linear projection (shape 3*d_model x d_model) matching Na00s & Power.
-        self.qkv_proj = nn.Linear(d_model, 3 * d_model, bias=bias)
-        self.out_proj = nn.Linear(d_model, d_model, bias=bias)
+        if mha_init:
+            # Use upstream RNG order, Xavier QKV and zero attention biases.
+            # The meta module consumes no random draws and retains Linear hooks.
+            # https://github.com/pytorch/pytorch/blob/main/torch/nn/modules/activation.py
+            ref = nn.MultiheadAttention(d_model, num_heads, bias=bias)
+            self.qkv_proj = nn.Linear(d_model, 3 * d_model, bias=bias, device="meta")
+            self.qkv_proj.weight = ref.in_proj_weight
+            self.qkv_proj.bias = ref.in_proj_bias
+            self.out_proj = ref.out_proj
+        else:
+            self.qkv_proj = nn.Linear(d_model, 3 * d_model, bias=bias)
+            self.out_proj = nn.Linear(d_model, d_model, bias=bias)
 
     def forward(
         self,
@@ -188,7 +195,7 @@ class NandaTransformer(nn.Module):
 
 
 class PowerBlock(nn.Module):
-    """Pre-LN causal GELU Transformer block matching Power 2022 / Grokfast / ClipToGrok."""
+    """Historical pre-LN block or the Grokfast block with normalized skip."""
 
     def __init__(
         self,
@@ -196,16 +203,22 @@ class PowerBlock(nn.Module):
         num_heads: int,
         d_mlp: int,
         spherical_residuals: bool = False,
+        power_architecture: str = "local_preln",
     ) -> None:
         super().__init__()
         self.spherical_residuals = spherical_residuals
+        if power_architecture not in ("local_preln", "grokfast"):
+            raise ValueError(f"Unknown power_architecture={power_architecture}")
+        self.grokfast = power_architecture == "grokfast"
+        if self.grokfast and spherical_residuals:
+            raise ValueError("The Grokfast attention skip requires LayerNorm")
         if not spherical_residuals:
             self.ln_1 = nn.LayerNorm(d_model)
             self.ln_2 = nn.LayerNorm(d_model)
         else:
             self.ln_1 = None
             self.ln_2 = None
-        self.attn = CausalSelfAttention(d_model, num_heads, bias=True)
+        self.attn = CausalSelfAttention(d_model, num_heads, bias=True, mha_init=self.grokfast)
         self.mlp_in = nn.Linear(d_model, d_mlp, bias=True)
         self.mlp_out = nn.Linear(d_mlp, d_model, bias=True)
 
@@ -222,14 +235,16 @@ class PowerBlock(nn.Module):
             x = _unit_sphere_project(x + m)
             return x, v_flat
         assert self.ln_1 is not None and self.ln_2 is not None
-        a, v_flat = self.attn(self.ln_1(x), return_v=return_v)
-        x = x + a
+        # https://github.com/ironjr/grokfast/blob/main/main.py#L35-L40
+        h = self.ln_1(x)
+        a, v_flat = self.attn(h, return_v=return_v)
+        x = (h if self.grokfast else x) + a
         x = x + self.mlp_out(F.gelu(self.mlp_in(self.ln_2(x))))
         return x, v_flat
 
 
 class PowerTransformer(nn.Module):
-    """2-layer Pre-LN causal GELU decoder (Power 2022 / Grokfast / ClipToGrok).
+    """Power-style causal GELU decoder with explicit attention skip convention.
 
     Global context:
         With `d_model=128, num_layers=2, num_heads=4, d_mlp=512, vocab=99, num_classes=99,
@@ -259,6 +274,7 @@ class PowerTransformer(nn.Module):
                     num_heads=cfg.num_heads,
                     d_mlp=cfg.d_mlp,
                     spherical_residuals=cfg.spherical_residuals,
+                    power_architecture=cfg.power_architecture,
                 )
                 for _ in range(cfg.num_layers)
             ]
@@ -311,7 +327,7 @@ def build_model(
     seq_len: int,
     device: torch.device,
 ) -> nn.Module:
-    """Instantiate canonical Transformer and apply optional Track 2 init transforms.
+    """Instantiate the selected Transformer and apply optional Track 2 init transforms.
 
     Local explanation:
         Constructs `NandaTransformer` or `PowerTransformer` on `device`. In Track 1A
@@ -332,9 +348,13 @@ def build_model(
     # Track 2 optional embedding init scaling (1/16 in Hampton et al. 2611.03156).
     if cfg.init_embed_scale != 1.0:
         with torch.no_grad():
-            for name, param in model.named_parameters():
-                if "embed" in name:
-                    param.mul_(cfg.init_embed_scale)
+            # https://arxiv.org/pdf/2611.03156 Table 2 scales both input tables.
+            for module in model.modules():
+                if isinstance(module, nn.Embedding):
+                    module.weight.mul_(cfg.init_embed_scale)
+            if cfg.scale_readout_with_embeddings:
+                readout = model.unembed if isinstance(model, NandaTransformer) else model.head
+                readout.weight.mul_(cfg.init_embed_scale)
 
     # Track 2 optional sphere projection initialization (cliptogrok Algorithm 1).
     if cfg.init_sphere_norm is not None and cfg.init_sphere_norm > 0.0:

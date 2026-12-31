@@ -67,9 +67,10 @@ def clip_weight_norms(
         When `clip_1d=False` (Track 1A default), 1D parameters (LayerNorm gains & biases)
         are left unclipped so PowerTransformer LayerNorm gains (L2 norm sqrt(128)=11.31)
         are not collapsed 5.66x on step 1 (Review #2 C8). Set `clip_1d=True` strictly
-        for Track 2 exact `cliptogrok` reproduction with sphere init.
+        for Track 2 clipping of 1D parameters. Even then this project's default
+        skip list excludes positions, unlike upstream.
     Global context:
-        Matches Eq. (1) and Algorithm 1 (`clip_weight_norms`) of `NiftyliuS/cliptogrok`.
+        See https://github.com/NiftyliuS/cliptogrok/blob/main/norms.py#L35-L46.
     """
     if max_norm <= 0.0:
         return

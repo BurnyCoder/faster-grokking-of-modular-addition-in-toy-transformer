@@ -2,7 +2,7 @@
 
 Global context:
     Orchestrates reproducible staged runs from Stage 1 (single-seed Candidate A pilot)
-    through Stage 7 (alternative methods) with `--skip-existing` resume safety, optional
+    through Stage 4 (screening and controls) with existing results skipped by default, optional
     live dashboard streaming (`--dashboard-url http://127.0.0.1:8765`), and strict
     separation of screening seeds `{101..105}` from confirmation seeds `{0..19}`.
 """
@@ -56,7 +56,7 @@ def power_p97_task(
     batch_size: int | None = 512,
     name: str = "mod_add_power",
 ) -> TaskConfig:
-    """Canonical Power et al. (2022) mod-97 task (50% or 30% split, BS=512 or full-batch)."""
+    """Power-style mod-97 task (50% or 30% split, BS=512 or full-batch)."""
     return TaskConfig(
         name=name,  # type: ignore[arg-type]
         modulus=97,
@@ -69,7 +69,7 @@ def power_p97_task(
 
 
 def power_2l_model(**overrides: Any) -> ModelConfig:
-    """Canonical Power 2-layer Pre-LN GELU Transformer (422,784 params, grokfast/cliptogrok)."""
+    """Historical local Power-style 2-layer pre-LN GELU Transformer."""
     kwargs: dict[str, Any] = dict(
         name="power_2l",
         d_model=128,
@@ -2233,7 +2233,7 @@ def build_stage4a_power_p97_50_screen_configs(dashboard_url: str | None = None) 
             seed=s,
             search_budget=sb,
             stability_horizon=sh,
-            notes="Canonical Power et al. (2022) AdamW (lr=1e-3, wd=1.0) baseline.",
+            notes="Power-style AdamW (lr=1e-3, wd=1.0) baseline on the local architecture.",
             dashboard_url=dashboard_url,
         ),
         _make_power_screen(
@@ -2427,7 +2427,7 @@ def build_stage4a_power_p97_50_screen_configs(dashboard_url: str | None = None) 
             seed=s,
             search_budget=sb,
             stability_horizon=sh,
-            notes="Lee et al. (2024) Grokfast-EMA baseline on canonical Power 2L p=97.",
+            notes="Lee et al. (2024) Grokfast-EMA adaptation on local Power 2L p=97.",
             dashboard_url=dashboard_url,
         ),
         _make_power_screen(
@@ -3166,7 +3166,7 @@ def build_stage4b1_power_50_gate_configs(dashboard_url: str | None = None) -> li
                     seed=s,
                     search_budget=sb,
                     stability_horizon=sh,
-                    notes="3-seed paired no-clip Go-MUON control verifying RowClip c=1.75 causal stability gain.",
+                    notes="Paired no-clip Go-MUON control assessing RowClip c=1.75.",
                     dashboard_url=dashboard_url,
                 ),
             ]
@@ -3178,16 +3178,18 @@ def build_stage4d_nanda_track2_and_randortho_configs(dashboard_url: str | None =
     """Stage 4d-Nanda (`S4-03B`): Track 2 matched `1/16` embed init + norm readout (`2611.03156`) & `random_ortho` control.
 
     Local explanation:
-        Applies Hampton et al. (2026, arXiv:2611.03156 Table 2) `init_embed_scale=1/16=0.0625`
+        Extends Hampton et al. (2026, arXiv:2611.03156 Table 2) to the output matrix.
+        Applies `init_embed_scale=1/16=0.0625`
         and `normalized_readout=True (tau=10.0)` EQUALLY across `AdamW (wd=0)`, `AdamW (wd=1)`,
         `Muon PE5`, `AngularMuown PE5`, and `C-Muon PE5` on Nanda 1L p=113 30% full-batch across
         `{101, 102, 103}` (`6k+5k`), plus the `RandomOrthogonalControlOptimizer` (`random_ortho`)
-        negative control verifying polar orthogonalization is causally necessary.
+        negative control replacing gradient-aligned updates with random directions.
     Global context:
         Directly tests Track 2 controlled initialization parity (Review #1 C5) without confounding Track 1A.
     """
     sb, sh = 6_000, 5_000
-    t2_model = dict(init_embed_scale=1.0 / 16.0, normalized_readout=True, readout_tau=10.0)
+    t2_model = dict(init_embed_scale=1.0 / 16.0, normalized_readout=True,
+                    readout_tau=10.0, scale_readout_with_embeddings=True)
     cfgs: list[ExperimentConfig] = [
         # Negative Control: Random semi-orthogonal updates (same lr/wd/aux as Muon & AngularMuown)
         _make_nanda_screen(
@@ -3222,7 +3224,7 @@ def build_stage4d_nanda_track2_and_randortho_configs(dashboard_url: str | None =
                     search_budget=sb,
                     stability_horizon=sh,
                     model_overrides=t2_model,
-                    notes="Verbatim Hampton et al. (2026, arXiv:2611.03156 Table 2) AdamW wd=0 reproduction.",
+                    notes="Hampton-inspired three-matrix variant including output weight scaling.",
                     dashboard_url=dashboard_url,
                 ),
                 _make_nanda_screen(
@@ -3316,7 +3318,7 @@ def build_stage4d_power_track2_sphere_configs(dashboard_url: str | None = None) 
     """Stage 4d-Power (`S4-03A`): Track 2A matched `project_to_sphere(1.75)` on Power 2L p=97 50% BS=512.
 
     Local explanation:
-        Reproduces Volchkov & Rivlin (`NiftyliuS/cliptogrok`) verbatim (`init_sphere_norm=1.75`,
+        Adapts Volchkov & Rivlin (`NiftyliuS/cliptogrok`) to this local block (`init_sphere_norm=1.75`,
         `init_sphere_pattern="all"`, `row_clip_1d=True`, `Lion lr=1e-3, wd=0.0`), AND applies the
         exact same `project_to_sphere(1.75, "all")` initialization EQUALLY across `Cand A [Ours]`,
         `Cand B [Ours]`, `Muon PE5 [Prior]`, `Lion+RowClip (wd=0.1) [Prior]`, and `AdamW [Prior]`
@@ -3334,7 +3336,7 @@ def build_stage4d_power_track2_sphere_configs(dashboard_url: str | None = None) 
                     f"S4-03_track2A_cliptogrok_verbatim_lion_c1.75_wd0_s{s}",
                     "stage4",
                     "2",
-                    "Track 2A (Sphere 1.75, verbatim cliptogrok): Lion + RowClip (c=1.75, wd=0, clip1d=True) + log1p-CE",
+                    "Track 2A (Sphere 1.75, Clip to Grok adaptation): Lion + RowClip (c=1.75, wd=0, clip1d=True) + log1p-CE",
                     OptimizerConfig(
                         name="lion",
                         lr=1e-3,
@@ -3348,7 +3350,7 @@ def build_stage4d_power_track2_sphere_configs(dashboard_url: str | None = None) 
                     search_budget=sb,
                     stability_horizon=sh,
                     model_overrides=t2_sphere,
-                    notes="Exact verbatim Volchkov & Rivlin (cliptogrok) Track 2 reproduction on Power 2L p=97.",
+                    notes="Historical ID retained. Local pre-LN residual and position clipping differ from Clip to Grok.",
                     dashboard_url=dashboard_url,
                 ),
                 _make_power_screen(

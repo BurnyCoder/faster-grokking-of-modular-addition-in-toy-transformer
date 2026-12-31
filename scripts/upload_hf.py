@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +23,15 @@ def build_model_card(summary: dict[str, Any], repo_id: str) -> str:
     stab = summary["stability"]
     cfg = summary["config"]
     samples = summary.get("sample_predictions", [])[:8]
+    def question(s):
+        label = s["prompt"].split(" = ")[0]
+        # Archived strings put the first permutation on the left, while code applies it first.
+        pair = re.match(r"perm\[(\d+)\] o perm\[(\d+)\]", label)
+        if pair:
+            return f"apply perm[{pair[1]}] then perm[{pair[2]}]"
+        return label
     sample_rows = "\n".join(
-        f"| `{s['prompt']}` | `{s['prediction']}` | `{s['ground_truth']}` | `{s['top3'][0]['prob']:.4f}` | {'OK' if s['correct'] else 'MISS'} |"
+        f"| `{question(s)}` | `{s['prediction']}` | `{s['ground_truth']}` | `{s['top3'][0]['prob']:.4f}` | {'OK' if s['correct'] else 'MISS'} |"
         for s in samples
     )
     w95_str = f"{stab['w_sustained_95']:.2f} s" if stab["w_sustained_95"] is not None else "DNF"
@@ -35,7 +43,12 @@ def build_model_card(summary: dict[str, Any], repo_id: str) -> str:
         if stab["post_cross_min_test_acc"] is not None
         else "N/A"
     )
-    notes_line = f"- **Notes / Provenance:** {cfg.get('notes', '')}\n" if cfg.get("notes") else ""
+    repo = "https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer"
+    training = cfg["train"]
+    low = [v["test_acc"] < .95 for v in summary["eval_history"] if stab["t_first_99"] is not None and v["step"] >= stab["t_first_99"]]
+    episodes = sum(x and (i == 0 or not low[i-1]) for i,x in enumerate(low))
+    family = ("Local pre-LayerNorm variant. Its residual path differs from the original Power and Grokfast implementations."
+              if cfg["model"]["name"] == "power_2l" else "One-layer bias-free transformer with ReLU and no LayerNorm.")
     return f"""---
 license: mit
 tags:
@@ -50,11 +63,17 @@ tags:
 
 Trained checkpoint from **Faster Grokking of Modular Addition in Toy Transformers** (Author: Libor "Burny" Burian, Hypercurious Lab; Code: [BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer](https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer)).
 
-## Configuration & Verified Metrics
+## Scope and limitations
+
+This is a screening checkpoint for research on small algorithmic tasks. It predicts one token from an ordered operand pair. The token for the answer is withheld. The held-out split was monitored during development and may contain reversals of training examples. These observations cannot establish a state-of-the-art result or a causal mechanism.
+
+{family} See the [implementation]({repo}/tree/main/src/fastgrok), [registration]({repo}/blob/main/reports/preregistration.md), [audit]({repo}/blob/main/reports/reviews/independent.md) and [raw evaluation history](https://huggingface.co/{repo_id}/blob/main/results.json).
+
+## Configuration and recorded metrics
 
 - **Run ID:** `{summary['run_id']}` (Stage `{summary['stage']}`, Track `{summary['track']}`)
 - **Method:** `{summary['method_label']}`
-{notes_line}- **Task:** `{cfg['task']['name']}` (`modulus={cfg['task']['modulus']}`, `train_fraction={cfg['task']['train_fraction']}`, `batch_size={cfg['task']['batch_size']}`)
+- **Task:** `{cfg['task']['name']}` (operand alphabet size {cfg['task']['modulus']}, train fraction {cfg['task']['train_fraction']}, batch size {cfg['task']['batch_size'] or 'full'})
 - **Architecture:** `{cfg['model']['name']}` (`layers={cfg['model']['num_layers']}`, `d_model={cfg['model']['d_model']}`, `heads={cfg['model']['num_heads']}`, `params={summary['num_parameters']:,}`)
 - **Loss:** `{cfg['loss']['name']}`
 - **Seed:** `{cfg['train']['seed']}`
@@ -62,10 +81,14 @@ Trained checkpoint from **Faster Grokking of Modular Addition in Toy Transformer
 - **T_first95 / T_first99:** `{stab['t_first_95']}` / `{stab['t_first_99']}`
 - **T_sustained95 / T_sustained99:** `{t95_str}` / `{t99_str}`
 - **Wall-Clock to Sustained 95% / 99%:** `{w95_str}` / `{w99_str}` (`{summary['ms_per_step']:.3f}` ms/step)
-- **Post-Crossing Collapses (<95%):** `{stab['collapse_count_after_99']}` (min post-crossing test acc `{min_post_str}`)
+- **Evaluations below 95% after first 99%:** {sum(low)} in {episodes} consecutive episodes (minimum accuracy {min_post_str})
 - **Final Train / Test Accuracy:** `{100.0 * stab['final_train_acc']:.2f}%` / `{100.0 * stab['final_test_acc']:.2f}%`
 
-## Example Held-Out Model Outputs vs. Ground Truth
+T denotes an update index. W denotes recorded training seconds to that update, excluding follow-up. A sustained event starts by update {training['search_budget']:,} and meets the threshold at every recorded evaluation for {training['stability_horizon']:,} more updates. DNF means no qualifying event by that deadline. Brief dips between checks are possible. The final model can differ from the model at the crossing.
+
+Use the [local dashboard]({repo}/blob/main/docs/reproduction.md) with the matching weights and metadata. The score below is the archived top softmax score, without calibration.
+
+## Example held-out model outputs and ground truth
 
 | Input Prompt | Prediction | Ground Truth | Top-1 Prob | Match |
 | :--- | :---: | :---: | :---: | :---: |

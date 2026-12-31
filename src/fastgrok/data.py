@@ -1,12 +1,12 @@
-"""GPU-resident algebraic dataset builders and strict anti-leakage verification.
+"""Algebraic datasets split by ordered pair on the requested device.
 
 Global context:
     Generates canonical modular-addition datasets matching Nanda et al. (2023,
     arXiv:2301.05217; `Na00s/muon-grokking/data.py`) and Power et al. (2022,
     arXiv:2201.02177; `NiftyliuS/cliptogrok/datasets.py`), plus mandatory
     non-commutative controls (S5 permutation composition, modular division mod 97)
-    and a random-label anti-leakage control. All tensors live directly on GPU to
-    eliminate per-step CPU->GPU copies during training.
+    and a random-label negative control. An addition pair and its reversal
+    can fall in different partitions. This is not a split by unordered pair.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from fastgrok.config import TaskConfig
 
 @dataclass
 class DatasetBundle:
-    """Container holding GPU-resident train/test tensors and task metadata."""
+    """Container holding train/test tensors and task metadata."""
 
     train_inputs: torch.Tensor  # (N_train, seq_len) int64
     train_targets: torch.Tensor  # (N_train,) int64
@@ -44,7 +44,7 @@ class DatasetBundle:
         toks = inp.detach().cpu().tolist()
         a, b = (toks[0], toks[1]) if len(toks) == 3 else (toks[0], toks[2])
         if self.task_name.startswith("s5"):
-            base = f"perm[{a}] o perm[{b}] (S5) = perm[{target}]"
+            base = f"perm[{b}] ∘ perm[{a}] (S5) = perm[{target}]"
         else:
             base = f"{a} {self.op_symbol} {b} (mod {self.modulus}) = {target}"
         if pred is not None:
@@ -54,7 +54,7 @@ class DatasetBundle:
 
 
 def _build_s5_tables() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Construct all 120 x 120 = 14,400 S5 permutation composition pairs a o b = b[a].
+    """Construct all 120 x 120 = 14,400 S5 permutation composition pairs b ∘ a = b[a].
 
     Local explanation:
         Enumerates all 5! = 120 permutations in lexicographic order and maps each
@@ -72,7 +72,7 @@ def _build_s5_tables() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     for i, pa in enumerate(perms):
         row_offset = i * n
         for j, pb in enumerate(perms):
-            # Composition a o b = b[a], matching cliptogrok verbatim.
+            # Apply a first, then b. The order matters for this non-abelian group.
             c_list[row_offset + j] = perm_to_idx[tuple(pb[pa].tolist())]
     return (
         torch.from_numpy(a_list),
@@ -104,7 +104,7 @@ def build_dataset(cfg: TaskConfig, device: torch.device) -> DatasetBundle:
             all_targets = (a - b) % p
             op_symbol = "-"
         elif cfg.name == "random_label_nanda":
-            # Independent deterministic label permutation verifying zero test leakage.
+            # Independent uniform draws with replacement provide a negative control.
             lbl_gen = torch.Generator().manual_seed(cfg.split_seed + 999_983)
             all_targets = torch.randint(0, p, size=(len(a),), generator=lbl_gen, dtype=torch.long)
             op_symbol = "?rand?"

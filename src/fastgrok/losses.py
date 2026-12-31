@@ -32,12 +32,12 @@ def stock_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torch.Te
 
 
 def float64_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
-    """Exact IEEE-754 float64 cancellation-resistant cross-entropy reference control."""
+    """Higher-precision cancellation-resistant cross-entropy reference control."""
     return accurate_cross_entropy(logits.to(torch.float64), targets)
 
 
 def accurate_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
-    """Cancellation-resistant cross-entropy preserving exact zero-sum logit gradients.
+    """Cancellation-resistant cross-entropy with zero-sum gradients in real arithmetic.
 
     Local explanation:
         For each sample i with true class y_i, gathers all C - 1 non-target logits
@@ -69,6 +69,21 @@ def accurate_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torch
     return loss_per_sample.mean()
 
 
+def _stablemax_scores(logits: torch.Tensor) -> torch.Tensor:
+    """Positive scores from https://arxiv.org/pdf/2501.04697, Eqs. 5–6."""
+    # Keep both branches finite even at x=1 where the unused denominator vanishes.
+    return torch.where(logits >= 0.0, logits + 1.0, 1.0 / (1.0 - logits.clamp(max=0.0)))
+
+
+def prediction_probabilities(logits: torch.Tensor, loss_cfg: Optional[LossConfig] = None) -> torch.Tensor:
+    """Normalize predict_logits with the same probability link used for training."""
+    scores = logits.to(torch.float64)
+    if loss_cfg is not None and loss_cfg.name == "stablemax":
+        scores = _stablemax_scores(scores)
+        return scores / scores.sum(dim=-1, keepdim=True)
+    return scores.softmax(dim=-1)
+
+
 def stablemax_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
     """StableMax cross-entropy preventing exponential Softmax Collapse.
 
@@ -79,8 +94,7 @@ def stablemax_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torc
         Matches Prieto et al. (2025, arXiv:2501.04697 Eqs. 5-6) exactly (without
         discontinuity-introducing eps in the denominator since 1 - x > 1 for x < 0).
     """
-    # Clamp negative branch to <= 0.0 before 1/(1 - x) to prevent 0 * inf = NaN at logits == 1.0 (Review #2 C4).
-    s_x = torch.where(logits >= 0.0, logits + 1.0, 1.0 / (1.0 - logits.clamp(max=0.0)))
+    s_x = _stablemax_scores(logits)
     log_probs = torch.log(s_x) - torch.log(s_x.sum(dim=-1, keepdim=True))
     return -log_probs.gather(dim=-1, index=targets.unsqueeze(-1)).mean()
 
