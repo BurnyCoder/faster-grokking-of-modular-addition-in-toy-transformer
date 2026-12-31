@@ -30,7 +30,7 @@ import torch.nn as nn
 
 from fastgrok.config import HAS_WINDOWS_CL, ExperimentConfig, LossConfig
 from fastgrok.data import DatasetBundle
-from fastgrok.losses import compute_loss, float64_cross_entropy, harmonic_logits, predict_logits
+from fastgrok.losses import compute_loss, float64_cross_entropy, get_readout_weight, harmonic_logits, predict_logits
 from fastgrok.metrics import (
     compute_ce_zero_sum_error,
     compute_fourier_diagnostics,
@@ -167,12 +167,6 @@ def _should_eval(step: int, cfg: ExperimentConfig, target_step: Optional[int]) -
     return (step % cfg.train.eval_every_late) == 0
 
 
-def _get_readout_weight(model: nn.Module) -> torch.Tensor:
-    if hasattr(model, "unembed"):
-        return model.unembed.weight  # type: ignore[return-value]
-    return model.head.weight  # type: ignore[return-value]
-
-
 def _save_checkpoint_bundle(
     ckpt_base: Path,
     cfg: ExperimentConfig,
@@ -232,7 +226,7 @@ def run_training_loop(
     is_full_batch = batch_size >= n_train
     steps_per_epoch = 1.0 if is_full_batch else float(math.ceil(n_train / batch_size))
     need_aux = cfg.loss.name in ("harmonic", "r2g")
-    readout_w = _get_readout_weight(model)
+    readout_w = get_readout_weight(model)
 
     cpu_train_x = dataset.train_inputs.detach().cpu() if cfg.train.execution_mode == "eager_reference" else None
     cpu_train_y = dataset.train_targets.detach().cpu() if cfg.train.execution_mode == "eager_reference" else None

@@ -102,6 +102,17 @@ def harmonic_logits(
     return -exponent * torch.log(dists)
 
 
+def get_readout_weight(model: Any) -> torch.Tensor:
+    """Extract output readout matrix `(C, D)` from Nanda (`unembed`) or Power (`head`) models."""
+    if hasattr(model, "unembed"):
+        return model.unembed.weight
+    if hasattr(model, "head"):
+        return model.head.weight
+    if hasattr(model, "readout_weight"):
+        return model.readout_weight()
+    raise AttributeError(f"Model {type(model).__name__} exposes no unembed/head readout weight")
+
+
 def predict_logits(
     model: Any,
     x: torch.Tensor,
@@ -118,7 +129,7 @@ def predict_logits(
         _, aux = model(x, return_aux=True)
         return harmonic_logits(
             aux.final_hidden,
-            model.readout_weight(),
+            get_readout_weight(model),
             exponent=loss_cfg.harmonic_exponent,
         )
     return model(x)
