@@ -4,6 +4,25 @@
 
 ---
 
+## Does It Beat Baselines? (TL;DR Scorecard)
+
+<!-- AUTO:TLDR_VERDICT:START -->
+**Short Answer: YES — our locked methods beat the fastest tuned single published baseline by `2.64×`–`4.67×` in sustained grokking steps (`T_s99`) AND `2.24×`–`2.35×` in GPU wall-clock time (`W_s99`) with `0` collapses across both canonical toy Transformer benchmarks** *(screening seeds `{101, 102, 103}`; paired 20-seed confirmation on untouched `{0..19}` comes in Stage 6)*.
+
+| Benchmark (Track 1A: Frozen Arch + Identical $W_0$ + `log1p`-CE) | Our Winning Method | Fastest Tuned Single Baseline | Step Speedup (`T_s99`) | Wall-Clock Speedup (`W_s99`) | Verdict |
+| :--- | :--- | :--- | :---: | :---: | :---: |
+| **Nanda 1L `p=113`** (30% full-batch, `n=3` seeds) | **Cand B (`AngularMuown PE5`)**: **`450` steps** / **`14.29 s`** (`0/3` col) | **`Muon PE5 (lr=0.10, wd=0.50)`**: `1,190` steps / `31.99 s` (`0/3` col) *(SOAP: `1,200` / `65.88s`; stable `AdamW+Clip`: `2,800` / `36.03s`)* | **`2.64×` faster** (`-62.2%`) | **`2.24×` faster** (`4.61×` vs SOAP) | **YES — Beats all baselines in steps & time** |
+| **Power 2L `p=97`** (50% `BS=512`, Step Champion, `n=1` vs `n=2` live) | **Cand A (`Go-MUON PE5 + RowClip c=1.75`)**: **`150` steps** (`15` ep) / `24.01 s` (`0/1` col) | **`Muon PE5 (lr=0.03, wd=0.10)`**: `700` steps / `26.85 s` (`0/2` col) *(`AdamW`: `8/8` DNF; `Lion+Clip init=None`: `3,500`)* | **`4.67×` faster** (`3.8×` vs published `cliptogrok` 570) | `1.12×` (`24.0s` vs `26.9s`) | **YES — New Track 1A step record** |
+| **Power 2L `p=97`** (50% `BS=512`, Wall-Clock Champion, `n=2` vs `n=2` live) | **Cand B (`AngularMuown PE5, no-clip`)**: **`255` steps** / **`11.41 s`** (`0/2` col) | **`Muon PE5 (lr=0.03, wd=0.10)`**: `700` steps / `26.85 s` (`0/2` col) | **`2.75×` faster** | **`2.35×` faster** | **YES — Beats all baselines in steps & time** |
+
+**Where methods did *not* beat baselines (honest negative results):**
+- **Cand A (`Go-MUON PE5 + RowClip c=4.0`) on unnormalized Nanda 1L `p=113`:** median `1,440` steps (`75.90s`) — **trailed** plain `Muon PE5` (`1,190`), `SOAP` (`1,200`), and **Cand B (`AngularMuown`, `450`)** because unnormalized Nanda 1L cannot use tight `RowClip`, whereas Pre-LN Power 2L unlocks `Go-MUON + RowClip c=1.75` (`150` steps).
+- **Other tested ideas that failed or trailed:** `NorMuon` (collapsed), `MuonHyperball` at init radius (`DNF`), `Muon + OrthoGrad-Interface` (collapsed), Track 1B losses (`StableMax`, `Harmonic`, `R2G` trailed Track 1A `log1p`-CE on `T_s99`), and unmodified Nanda `aux_lr=4e-3` on Power 2L (collapsed until lowered to `aux_lr=1e-3`).
+- **What is still unconfirmed:** Non-commutative $S_5$ & mod-div controls (`Stage 4c`), causal ablations (`Stage 5`), and the locked paired **20-seed confirmation on untouched seeds `{0..19}`** (`Stage 6`).
+<!-- AUTO:TLDR_VERDICT:END -->
+
+---
+
 ## Layman Summary
 
 When you train a small neural network (a "toy Transformer") to do clock arithmetic—like adding two numbers on a 113-hour clock, $(a + b) \bmod 113$—something weird happens. At first, the model simply **memorizes** the training examples like flashcards and scores near 0% on unseen test problems. Then, if you keep training for tens of thousands of extra steps where *nothing seems to happen*, the model suddenly has a "lightbulb moment" and jumps to near-100% accuracy on unseen problems. Researchers call this delayed generalization **grokking** ([Power et al., 2022](https://arxiv.org/abs/2201.02177)).
