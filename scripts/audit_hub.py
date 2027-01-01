@@ -71,8 +71,8 @@ def main():
             if not record["card_matches"]:
                 commit = api.upload_file(path_or_fileobj=card.encode(), path_in_repo="README.md",
                     repo_id=record["repo"], parent_commit=record["revision"],
-                    commit_message="Separate training counters at onset and verification",
-                    commit_description="Report actual split sizes, checkpoint update, task semantics and local implementation details. Preserve all weights, metadata, examples and raw results.")
+                    commit_message="Distinguish history reconstruction from selective CPU verification",
+                    commit_description="Link the sensitivity analysis and report per-model coverage of the January checks. Keep weights, metadata, examples and raw results intact.")
                 print(record["repo"],commit.oid,flush=True)
         return
     else:

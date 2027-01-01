@@ -18,6 +18,28 @@ from huggingface_hub import HfApi
 from fastgrok.labels import caption, rounded_score
 
 
+def _independent_record(summary: dict[str, Any], repo: str) -> str:
+    """Distinguish a checked history from an independently rescored terminal model."""
+    root = Path(__file__).resolve().parents[1]
+    folder = root / "results/2027-01-01"
+    history = next((r for r in json.loads((folder / "histories.json").read_bytes())
+                    if r["id"] == summary["run_id"]), None)
+    if history is None or json.loads((root / history["source"]).read_bytes()) != summary:
+        return ""
+    evidence = next((s for s in json.loads((folder / "scores.json").read_bytes())["runs"]
+                     if s["id"] == summary["run_id"]), None)
+    note = (f"The [independent review]({repo}/blob/main/reports/reviews/2027-01-01-independent.md) "
+            f"reconstructed the threshold decisions from {history['evaluations']:,} evaluations. ")
+    if evidence is None:
+        note += "The January CPU sample did not include these weights."
+    else:
+        test = evidence["test"]
+        note += (f"A [separate CPU implementation]({repo}/blob/main/scripts/january_scores.py) "
+                 f"reproduced {test['correct']:,} correct answers on {test['n']:,} held-out inputs at "
+                 f"update {evidence['step']:,}. This checks the final state only.")
+    return note + f" See the [seed and monitoring sensitivity checks]({repo}/blob/main/reports/generated/january.md).\n\n"
+
+
 def build_model_card(summary: dict[str, Any], repo_id: str) -> str:
     """Generate a factual, zero-hand-typed Hugging Face model card from raw result JSON."""
     stab = summary["stability"]
@@ -102,7 +124,7 @@ This is a screening checkpoint for research on small algorithmic tasks. It predi
 
 {family} See the [historical implementation]({repo}/tree/6e787db2fc44dc035f4628dce78a4bab738daaf8/src/fastgrok), [registration]({repo}/blob/main/reports/preregistration.md), [method sources]({repo}/blob/main/reports/literature-review.md), [verification times]({repo}/blob/main/reports/generated/verification.md) and [raw evaluation history](https://huggingface.co/{repo_id}/blob/main/results.json).
 
-## Configuration and recorded metrics
+{_independent_record(summary, repo)}## Configuration and recorded metrics
 
 - **Run ID:** `{summary['run_id']}` (Stage `{summary['stage']}`, Track `{summary['track']}`)
 - **Method:** `{caption(summary['method_label'])}`
