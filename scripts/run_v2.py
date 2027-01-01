@@ -92,7 +92,7 @@ def _nanda_cfg(
     mech_eval_every: int = 1_000,
     save_checkpoint: bool = False,
     save_milestone_checkpoints: bool = False,
-    deterministic_algorithms: bool = False,
+    deterministic_algorithms: bool = True,
     notes: str = "",
     dashboard_url: str | None = None,
     v2_root: Path = DEFAULT_V2_ROOT,
