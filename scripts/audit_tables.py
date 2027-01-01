@@ -82,7 +82,7 @@ class Tables:
 
     def addition_summary(self, measurements):
         """Compare medians for the two complete addition screens, including follow-up."""
-        lines = ["| Addition · training share | Median (lower is better) | Our recipe A | Our recipe B | Muon (prior baseline) |",
+        lines = ["| Addition · training share | Median (↓ lower is better) | Our recipe A | Our recipe B | Muon (prior baseline) |",
                  "|---|---|---:|---:|---:|"]
         horizons = set()
         for task, *keys in CONTRASTS[:2]:
@@ -113,7 +113,7 @@ class Tables:
         return "\n".join(lines)
 
     def headline(self):
-        lines = ["| Task | Configuration | Sustained steps by seed | Median steps | Median seconds | Runs with collapse |",
+        lines = ["| Task | Configuration | Steps to target by seed ↓ | Median steps ↓ | Median seconds ↓ | Runs with collapse ↓ |",
                  "|---|---|---|---:|---:|---:|"]
         checks = ["# Matched screening comparisons", "",
                   "The comparison is the specific Muon setting highlighted in the original summary. The full [configuration table](configurations.md) includes unsuccessful runs and settings tested on fewer seeds. No claim about the best possible baseline follows.",
@@ -146,9 +146,11 @@ class Tables:
                 f"All {s['early']} early stops have a qualifying window. None of the archived runs used confirmation seeds. "
                 "The archive supports screening comparisons. It cannot establish a state-of-the-art result.")
 
-    def grouped(self, subset=None, linked=False, credit=False):
+    def grouped(self, subset=None, linked=False, for_readme=False):
         wanted = {r["run_id"] for r in subset} if subset is not None else set(self.rows)
-        lines = ["| Task · train share · track | Setting | Seeds | Sustained steps | Budget + window | Restricted mean | Median seconds¹ | DNF | Runs with collapse |",
+        # The README explains the arrows. Keep the standalone archive tables self-contained.
+        down = " ↓" if for_readme else ""
+        lines = [f"| Task · train share · track | Setting | Seeds | Sustained steps{down} | Budget + window | Restricted mean{down} | Median seconds¹{down} | DNF{down} | Runs with collapse{down} |",
                  "|---|---|---|---|---:|---:|---:|---:|---:|"]
         for g in self.groups:
             rows = [self.rows[i] for i in g["ids"] if i in wanted]
@@ -161,7 +163,7 @@ class Tables:
             wall = "—" if any(x["wall"] is None for x in rows) else f"{median(x['wall'] for x in rows):.2f}"
             dup = len({v["seed"] for v in rows}) != len(rows)
             avg = "repeat" if dup else f"{mean(x['restricted'] for x in rows):,.1f}"
-            origin = method_origin(r["id"], r["optimizer"]) + " · " if credit else ""
+            origin = method_origin(r["id"], r["optimizer"]) + " · " if for_readme else ""
             lines.append(f"| {r['task']} · {r['fraction']:.0%} · {r['track']} | {origin}{caption(r['method'])} | {' / '.join(vals)} | "
                          f"{' / '.join(fmt(x['sustained']) for x in rows)} | {r['search']:,} + {r['horizon']:,} | {avg} | {wall} | "
                          f"{sum(x['sustained'] is None for x in rows)} | {sum(x['collapse']>0 for x in rows)} |")

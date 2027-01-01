@@ -8,8 +8,12 @@
 
 **Jordan et al.’s Muon baseline finished verification sooner than either of our recipes in both comparisons.** Our recipe B was quickest to reach sustained 99% accuracy on unseen examples. The extra training needed to check that the score held reversed the ranking.
 
+> **↓ Lower is better** for steps and seconds to target, loss, failure rate and collapse rate.<br>
+> **↑ Higher is better** for held-out accuracy and the share of runs that meet the target.<br>
+> **No preferred direction** for training settings, seed numbers or Fourier power measurements.
+
 <!-- AUTO:ADDITION_SUMMARY:START -->
-| Addition · training share | Median (lower is better) | Our recipe A | Our recipe B | Muon (prior baseline) |
+| Addition · training share | Median (↓ lower is better) | Our recipe A | Our recipe B | Muon (prior baseline) |
 |---|---|---:|---:|---:|
 | One layer · 30% | Updates to sustained 99% | 1,440 (21% more) | **450 (62% fewer)** | 1,190 |
 | One layer · 30% | Seconds to that update | 75.90 | **14.29** | 31.99 |
@@ -21,7 +25,9 @@
 Verification required at least 99% accuracy at every check for another **5,000 updates**.
 <!-- AUTO:ADDITION_SUMMARY:END -->
 
-**Screening only.** We tuned and compared settings on the same three seeds. [Independent confirmation is pending](reports/runs.md#future-experiments). Bold marks the lowest median in each row. Percentages compare [median updates](reports/generated/paired.md#trace-each-comparison) with the selected Muon baseline (prior work). [Training seconds](reports/generated/verification.md) exclude evaluation and diagnostics.
+**How to read the table.** Bold marks the lowest (best) median in each row. Percentages in parentheses show the change in [median updates](reports/generated/paired.md#trace-each-comparison) against the selected Muon baseline (prior work). **Fewer updates are better. More are worse.** [Training seconds](reports/generated/verification.md) exclude evaluation and diagnostics.
+
+**Screening only.** We tuned and compared settings on the same three seeds. [Independent confirmation is pending](reports/runs.md#future-experiments).
 
 **Incomplete comparison.** On [two layers with 30% of the table](reports/generated/stage4_power30_table.md), each of our recipes qualified on both available seeds. The Muon baseline (prior work) qualified on only one, so we withhold its median.
 
@@ -43,6 +49,8 @@ Imagine teaching a small network clock arithmetic using only part of the additio
 
 **What was checked?** The [independent reconstruction](reports/generated/verification.md) checks observed thresholds and held-out examples. The [archived endpoint measurements](reports/generated/endpoints.md) agree with saved final counts for the retained weights. A [selective CPU recheck](reports/reviews/method-fidelity.md) found that changing the distance calculation for [Baek et al.’s Harmonic loss](https://arxiv.org/abs/2502.01628) left both saved models’ final decisions unchanged. The [failed OrthoGrad + SGD baseline (prior methods)](results/stage3/S3-00_base_orthograd_sgd_lr0.1_mom0.9_s101.json) remains a failure. See the [monitoring limits](reports/generated/monitoring.md) and [hypothesis decisions](reports/reviews/record-verification.md#registered-questions).
 
+**Read the curves.** Higher held-out accuracy ↑ is better at the same step. A curve that reaches and holds the target farther left needs fewer updates ↓.
+
 *In the summary, explorer and animation, A and B are our recipes. Jordan et al.’s Muon and Loshchilov and Hutter’s AdamW are prior baselines. Both our recipes qualified on every one-layer seed shown. The displayed AdamW baseline (prior work) qualified on only one.*
 
 ![Illustrated summary of the research question, method and results](assets/publication/social.png)
@@ -53,10 +61,12 @@ Imagine teaching a small network clock arithmetic using only part of the additio
 
 ## How did our recipes compare by task and seed?
 
+**↓ Lower is better within each task.** Compare steps and seconds to the start of sustained 99% accuracy, then check the fraction of runs that collapsed. A run that never reached 99% cannot register a collapse, so read that column alongside the [non-finishers (DNF)](reports/standardized-methods-review.md#events-windows-and-timing).
+
 <!-- AUTO:TLDR_VERDICT:START -->
 The archive contains **269 screening runs** and 101,625 recorded evaluations. Of these runs, **171** met the sustained criterion, **98** did not and **56** fell below 95% after reaching 99% within budget. Numerical failures account for 1 of the non-finishers. A run can recover from a drop in accuracy and later qualify. All 171 early stops have a qualifying window. None of the archived runs used confirmation seeds. The archive supports screening comparisons. It cannot establish a state-of-the-art result.
 
-| Task | Configuration | Sustained steps by seed | Median steps | Median seconds | Runs with collapse |
+| Task | Configuration | Steps to target by seed ↓ | Median steps ↓ | Median seconds ↓ | Runs with collapse ↓ |
 |---|---|---|---:|---:|---:|
 | One layer · addition 30% | **Our recipe A** · GO-MUON + row clipping (prior methods) | 1,200 / 1,440 / 2,200 | 1,440 | 75.90 | 0/3 |
 | One layer · addition 30% | **Our recipe B** · AngularMuown (prior optimizer) | 460 / 450 / 400 | 450 | 14.29 | 0/3 |
@@ -99,7 +109,7 @@ flowchart LR
     OptA["Our recipe A · prior components\nChe’s GO-MUON + Amsel et al.’s Polar Express\nVolchkov and Rivlin’s row clipping + prior log1p-CE"]
     OptB["Our recipe B · prior components\nHübler et al.’s AngularMuown + Amsel et al.’s Polar Express\nPrior log1p-CE, no clipping in the selected setting"]
     Baselines["Prior baselines with our settings\nAdamW, Lion + clipping, GO-MUON without clipping (SVD),\nMuon, our Lean5 variant, SOAP, OrthoGrad, Grokfast-EMA, EGD-RSVD"]
-    Eval["Our evaluator\nSustained 99% accuracy, training seconds, FLOP estimates,\ncollapse rate and non-finishers"]
+    Eval["Our evaluator\nHeld-out accuracy ↑ · Steps, seconds and estimated FLOPs to target ↓\nCollapse and non-completion rates ↓"]
     Mech["Our exploratory diagnostics based on prior Fourier analysis\n(k,k) power share, K_95, restricted loss at K in {5,10,20},\nfloat64 probes, RMS and spectral norms, N_eff, cos(G,W)"]
     Out["Outputs and publication targets\n(results/ -> Tables, Figures, Paper PDF,\nLive Dashboard, GitHub Pages UI, HF Collection)"]
 
@@ -169,7 +179,7 @@ This formula describes nonzero directions away from the implementation's norm fl
 | Term | Layman Explanation | Expert Definition |
 | :--- | :--- | :--- |
 | **Grokking** | Suddenly generalizing to unseen test problems long after memorizing the training set. | Delayed improvement on held-out examples after strong fitting of the training set ([Power et al., 2022](https://arxiv.org/abs/2201.02177)). |
-| **Sustained accuracy ($`T_{\text{sustained}}^{99}`$)** | The first observed success that holds through the specified follow-up. | Earliest step $`t \le \text{search\_budget}`$ with held-out accuracy $`\ge 99\%`$ that stays $`\ge 99\%`$ at every evaluation across $`[t, t + H_{\min}]`$ ($`H_{\min} = 10{,}000`$ confirmatory, see [registration §4](reports/preregistration.md#4-exact-metrics-evaluation-cadence--stability-protocol)). |
+| **Steps to sustained accuracy ↓ ($`T_{\text{sustained}}^{99}`$)** | Higher accuracy is better. The sooner the model reaches and holds the target, the better. | Earliest step $`t \le \text{search\_budget}`$ with held-out accuracy $`\ge 99\%`$ that stays $`\ge 99\%`$ at every evaluation across $`[t, t + H_{\min}]`$ ($`H_{\min} = 10{,}000`$ confirmatory, see [registration §4](reports/preregistration.md#4-exact-metrics-evaluation-cadence--stability-protocol)). |
 | **Softmax collapse** (Prieto et al.) | Rounding at high confidence can erase small contributions to the softmax denominator. | Floating-point absorption in `float32` $`\log\sum_j e^{z_j}`$ can alter tiny gradients. The numerical effect and a later accuracy drop are different observations ([Prieto et al., 2025](https://arxiv.org/abs/2501.04697), [Janati et al., 2026](https://arxiv.org/abs/2608.07436)). |
 | **Polar orthogonalization** in Jordan et al.’s Muon and Amsel et al.’s Polar Express | Balancing the matrix update by changing its singular values. | Replacing momentum matrix $`M = U\Sigma V^\top`$ with an approximation of its polar factor $`UV^\top`$ via GPU matmul minimax polynomials ([Amsel et al., 2025](https://arxiv.org/abs/2505.16932)). |
 | **Che’s GO-MUON** (prior work) | A curvature-aware version of Jordan et al.’s Muon that scales input/output geometry before balancing directions. | Matched spectral oracle $`D_0 = P_B \operatorname{Polar}(P_B \widehat{M} P_A) P_A`$ using lazy $K=4$ OAS-shrunk Kronecker K-FAC inverse fourth roots and Frobenius grafting ([Che, 2026](https://arxiv.org/abs/2608.09763)). |
@@ -182,19 +192,19 @@ This formula describes nonzero directions away from the implementation's norm fl
 
 ## Results & Visualizations (Auto-Generated from `results/`)
 
-*Transfer tests. Our recipes A and B use prior optimizers. The separate initialization controls change the comparison.*
+**Transfer tests.** Farther left means fewer steps ↓. In panel B, lower also means fewer seconds ↓. A cross at the deadline marks a run that missed the target. Compare our recipes A and B, both based on prior optimizers, within the same task and initialization.
 
 ![Cross-task performance, timing and initialization variants](assets/stage4_generalization_controls.png)
 
-*One-layer selection. Our recipe B uses Hübler et al.’s AngularMuown. Our variant of Liang et al.’s C-Muon was another option. Our recipe A uses Che’s GO-MUON with clipping. The other optimizers are prior baselines.*
+**One-layer selection.** Shorter bars in panel A mean fewer steps ↓. The [Fourier diagnostics](reports/standardized-methods-review.md#mechanism-and-inference) in panels B and C have no preferred direction. Our recipe B uses Hübler et al.’s AngularMuown. Our variant of Liang et al.’s C-Muon was another option. Our recipe A uses Che’s GO-MUON with clipping. The other optimizers are prior baselines.
 
 ![Three-seed screening and descriptive Fourier diagnostics](assets/stage3_selection_gate.png)
 
-*Single-seed comparisons. Our recipe A uses clipping. Unclipped variants of Che’s GO-MUON and the other reference optimizers are prior baselines. We varied loss precision and included a random-label control.*
+**Single-seed comparisons.** Higher accuracy ↑ is better in panel A. In panel B, the lower left means fewer steps ↓ and fewer seconds ↓. Panel C describes Fourier patterns. Our recipe A uses clipping. Unclipped variants of Che’s GO-MUON and the other reference optimizers are prior baselines. We varied loss precision and included a random-label control.
 
 ![Stage 2 Baselines & Controls Comparison](assets/stage2_baselines_comparison.png)
 
-*Pilot. Our first recipe A setting reached 99% but missed the sustained target.*
+**Pilot.** Higher accuracy ↑ and lower cross-entropy loss ↓ are better. In panel C, compare accuracy at the same number of retained modes. Fourier power share has no preferred direction. Our first recipe A setting reached 99% but missed the sustained target.
 
 ![Stage 1 Pilot Diagnostics](assets/stage1_pilot_diagnostics.png)
 
@@ -208,8 +218,10 @@ In the tables below, **prior components** include Amsel et al.’s PE5 (also lab
 The addition comparison below uses the local pre-LayerNorm model. The same held-out pairs guided selection and evaluation. The shorter follow-up and absence of independent confirmation limit all comparisons.
 <!-- AUTO:STAGE4_PROGRESS:END -->
 
+**↓ Lower is better.** Sustained steps and seconds measure how soon the qualifying interval began. The restricted mean counts each non-finisher at the search deadline. Compare DNF and collapse counts only across equal numbers of seeds. The budget and follow-up window describe the experiment.
+
 <!-- AUTO:STAGE4_POWER50_TABLE:START -->
-| Task · train share · track | Setting | Seeds | Sustained steps | Budget + window | Restricted mean | Median seconds¹ | DNF | Runs with collapse |
+| Task · train share · track | Setting | Seeds | Sustained steps ↓ | Budget + window | Restricted mean ↓ | Median seconds¹ ↓ | DNF ↓ | Runs with collapse ↓ |
 |---|---|---|---|---:|---:|---:|---:|---:|
 | mod_add_power · 50% · 1A | **Prior baseline** · Loshchilov and Hutter · AdamW (lr=1e-3, wd=1.0) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 1 |
 | mod_add_power · 50% · 1A | **Prior baseline** · Loshchilov and Hutter · AdamW (lr=3e-3, wd=1.0) + log1p-CE | 101 | DNF | 6,000 + 5,000 | 6,000.0 | — | 1 | 1 |
@@ -264,8 +276,10 @@ The table below shows selected screening groups. The ranking is exploratory. Som
 
 **Our recipe B used fewer median updates than the selected Muon and SOAP baselines (prior work). Our recipe A needed more than either.** The origin column distinguishes our recipes, variants and controls from prior baselines. The [local configurations](reports/generated/configurations.md) give the hyperparameters and individual runs.
 
+**↓ Lower is better.** Rank 1 is best. The last column describes Fourier patterns and has no preferred direction.
+
 <!-- AUTO:STAGE3_3SEED_TABLE:START -->
-| Rank | Origin | Method (prior `log1p`-CE unless noted) · our Nanda-style 1L `p=113` 30%, `10k+5k` | `s101 / s102 / s103` `T_s99` | Median `T_s99` | Mean `T_s99` | Median `W_s99` | Collapsed Seeds | Median `N_eff` / `cfam` |
+| Rank ↓ | Origin | Method (prior `log1p`-CE unless noted) · our Nanda-style 1L `p=113` 30%, `10k+5k` | Steps by seed ↓ | Median steps ↓ | Mean steps ↓ | Median seconds ↓ | Seeds with collapse ↓ | Median `N_eff` / `cfam` (diagnostics) |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | 1 | **Our recipe** · Hübler et al.’s optimizer + prior methods | Selected B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip) | `460 / 450 / 400` | **450** | 436.7 | **14.29 s** | `0/3` | `2.6` / `98.9%` |
 | 2 | **Our recipe** · Hübler et al.’s optimizer + prior methods | CandB-Pool: AngularMuown (PE5, lr=0.10, wd=0.35, no-clip) | `470 / 630 / 480` | **480** | 526.7 | **14.83 s** | `0/3` | `1.9` / `99.0%` |
@@ -288,14 +302,16 @@ The table below shows selected screening groups. The ranking is exploratory. Som
 | 19 | **Prior baseline** · Loshchilov and Hutter | Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=3.0) | `2,450 / DNF / DNF` | **DNF** | unresolved | **unresolved** | `2/3` | `1.4` / `—` |
 | 20 | **Prior baseline** · Loshchilov and Hutter | Baseline: AdamW (lr=3e-3, wd=3.0) | `3,100 / DNF / DNF` | **DNF** | unresolved | **unresolved** | `2/3` | `1.6` / `—` |
 
-T_s99 is the start step of a sustained 99% interval. W_s99 is the recorded time to that step in seconds. DNF means no qualifying interval within budget. The order uses median step, number of seeds with a collapse, mean step and median training time. Non-finishers rank at budget + 1. The mean step and median time require all three observations. N_eff uses uncentered Fourier power. A dash for cfam means at least one seed lacks a class-centered addition-family power share.
+Fewer steps (`T_s99`) and seconds (`W_s99`) to sustained 99% accuracy are better. Steps are shown for seeds 101 / 102 / 103. We rank by median steps, then seeds with a collapse, mean steps and median seconds. DNF means no qualifying interval within budget. Non-finishers rank at budget + 1. The mean step and median time require all three observations.
+
+**No preferred direction.** `N_eff` is the effective number of Fourier modes based on uncentered power. `cfam` measures the class-centered share of power in the addition family. A dash means at least one seed lacks that measurement.
 <!-- AUTO:STAGE3_3SEED_TABLE:END -->
 
 *Full auto-generated table of all official Stage 1–4 runs is archived in [`reports/generated/all_runs_table.md`](reports/generated/all_runs_table.md) and [`reports/experiments/experiments.md`](reports/experiments/experiments.md).*
 
 ### Held-out predictions compared with the correct answers
 
-These are final predictions for the same inputs. Our random-label control has its own targets. The other columns use the addition rule.
+**An exact match is best.** These are final predictions for the same inputs. `OK` means the predicted number equals the target. `MISS` means it differs. A larger answer has no advantage. A higher probability in parentheses means greater confidence, even when the answer is wrong. Our random-label control has its own targets. The other columns use the addition rule.
 
 <!-- AUTO:STAGE1_SAMPLES:START -->
 | Operands | Addition target | **Our recipe B** · AngularMuown (prior optimizer) | **Our recipe A** · GO-MUON + row clipping (prior methods) | Prior baseline · SOAP | Our control · random-label prediction vs its target |
@@ -309,10 +325,10 @@ These are final predictions for the same inputs. Our random-label control has it
 
 ### Published checkpoints
 
-Each link represents one seed. The origin column credits the method. We trained all the checkpoints here, including the prior baselines. The last two columns distinguish the start of sustained accuracy from the update at which the weights were saved. All comparison settings come from the [local search](reports/generated/configurations.md).
+**↓ Fewer steps to sustained accuracy are better** within the same task and budget. DNF means the run missed the target. The saved update records when we saved the weights and has no preferred direction. Each link represents one seed. The origin column credits the method. We trained all the checkpoints here, including the prior baselines. All comparison settings come from the [local search](reports/generated/configurations.md).
 
 <!-- AUTO:PUBLIC_MODELS:START -->
-| Origin | Checkpoint and settings | Seed | Sustained start | Saved update |
+| Origin | Checkpoint and settings | Seed | Steps to sustained accuracy ↓ | Saved update |
 |---|---|---:|---:|---:|
 | **Our recipe** · Che’s optimizer + prior methods | [Local two-layer model 30% BS=512: CandA Go-MUON (PE5, K=4, lr=0.04, wd=0.25) + RowClip (c=1.75) + log1p-CE](https://huggingface.co/BurnyCoder/fastgrok-s4-candA-go-muon-pe5-clip175-power2l-p97-30pct) | 101 | 5,150 | 10,150 |
 | **Our recipe** · Hübler et al.’s optimizer + prior methods | [Local two-layer model 30% BS=512: CandB AngularMuown (PE5, lr=0.06, wd=0.10, aux=1e-3) + log1p-CE](https://huggingface.co/BurnyCoder/fastgrok-s4-candB-angmuown-pe5-power2l-p97-30pct) | 101 | 1,520 | 6,520 |
@@ -340,7 +356,7 @@ Each link represents one seed. The origin column credits the method. We trained 
 
 ## Poster and local dashboard
 
-*The poster compares our recipes A and B with prior baselines under our screening protocol. The dashboard replays our recipe B, which uses Hübler et al.’s AngularMuown.*
+*The poster compares our recipes A and B with prior baselines by steps to target ↓. The dashboard replays our recipe B, which uses Hübler et al.’s AngularMuown. Look for higher held-out accuracy ↑ and lower held-out loss ↓.*
 
 [![Conference poster](assets/publication/poster.png)](assets/publication/poster.pdf)
 
