@@ -12,6 +12,8 @@ Global context:
 
 from __future__ import annotations
 
+import hashlib
+import math
 from dataclasses import dataclass
 from typing import Optional
 
@@ -21,6 +23,46 @@ import torch.nn.functional as F
 
 from fastgrok.config import ModelConfig
 from fastgrok.vendor.norms import project_to_sphere
+
+
+def state_dict_sha256(model: nn.Module) -> str:
+    """Compute a deterministic SHA-256 digest of all model parameter tensors.
+
+    Local explanation:
+        Iterates over `model.state_dict()` in sorted key order, hashing each key name,
+        tensor shape, dtype string, and raw contiguous CPU bytes so paired Track 1A arms
+        within a seed can cryptographically verify identical initialization `W_0`.
+    """
+    h = hashlib.sha256()
+    for name in sorted(model.state_dict().keys()):
+        tensor = model.state_dict()[name].detach().cpu().contiguous()
+        h.update(name.encode("utf-8"))
+        h.update(b"\0")
+        h.update(str(tuple(tensor.shape)).encode("utf-8"))
+        h.update(b"\0")
+        h.update(str(tensor.dtype).encode("utf-8"))
+        h.update(b"\0")
+        h.update(tensor.numpy().tobytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _sinusoidal_position_encoding(context_len: int, d_model: int) -> torch.Tensor:
+    """Fixed sinusoidal positional encoding matching `openai/grok/transformer.py`.
+
+    Global context:
+        Source: https://github.com/openai/grok/blob/3d64b1d8c1d595dd8ebdb7771998823f1b14c7b3/grok/transformer.py#L292-L307
+    """
+    rows = []
+    for pos in range(context_len):
+        row = [
+            math.sin(pos / (10000.0 ** (i / d_model)))
+            if i % 2 == 0
+            else math.cos(pos / (10000.0 ** ((i - 1) / d_model)))
+            for i in range(d_model)
+        ]
+        rows.append(row)
+    return torch.tensor(rows, dtype=torch.float32)
 
 
 def _unit_sphere_project(x: torch.Tensor, eps: float = 1e-12) -> torch.Tensor:
@@ -194,7 +236,7 @@ class NandaTransformer(nn.Module):
 
 
 class PowerBlock(nn.Module):
-    """Historical pre-LN block or the Grokfast block with normalized skip."""
+    """Historical pre-LN block, Grokfast normalized-skip block, or OpenAI post-LN block."""
 
     def __init__(
         self,
@@ -206,18 +248,22 @@ class PowerBlock(nn.Module):
     ) -> None:
         super().__init__()
         self.spherical_residuals = spherical_residuals
-        if power_architecture not in ("local_preln", "grokfast"):
+        if power_architecture not in ("local_preln", "grokfast", "openai_postln"):
             raise ValueError(f"Unknown power_architecture={power_architecture}")
+        self.power_architecture = power_architecture
         self.grokfast = power_architecture == "grokfast"
-        if self.grokfast and spherical_residuals:
-            raise ValueError("The Grokfast attention skip requires LayerNorm")
+        self.openai_postln = power_architecture == "openai_postln"
+        if (self.grokfast or self.openai_postln) and spherical_residuals:
+            raise ValueError(f"The {power_architecture} block requires LayerNorm")
         if not spherical_residuals:
             self.ln_1 = nn.LayerNorm(d_model)
             self.ln_2 = nn.LayerNorm(d_model)
         else:
             self.ln_1 = None
             self.ln_2 = None
-        self.attn = CausalSelfAttention(d_model, num_heads, bias=True, mha_init=self.grokfast)
+        self.attn = CausalSelfAttention(
+            d_model, num_heads, bias=True, mha_init=(self.grokfast or self.openai_postln)
+        )
         self.mlp_in = nn.Linear(d_model, d_mlp, bias=True)
         self.mlp_out = nn.Linear(d_mlp, d_model, bias=True)
 
@@ -234,6 +280,14 @@ class PowerBlock(nn.Module):
             x = _unit_sphere_project(x + m)
             return x, v_flat
         assert self.ln_1 is not None and self.ln_2 is not None
+        if self.openai_postln:
+            # Post-LN decoder block matching openai/grok/transformer.py DecoderBlock (ReLU FFN).
+            # https://github.com/openai/grok/blob/3d64b1d8c1d595dd8ebdb7771998823f1b14c7b3/grok/transformer.py#L201-L236
+            a, v_flat = self.attn(x, return_v=return_v)
+            x = self.ln_1(x + a)
+            m = self.mlp_out(F.relu(self.mlp_in(x)))
+            x = self.ln_2(x + m)
+            return x, v_flat
         # https://github.com/ironjr/grokfast/blob/93b2248e351d4bb9e4dda8ac32a6999b8970404b/main.py#L38-L42
         h = self.ln_1(x)
         a, v_flat = self.attn(h, return_v=return_v)
@@ -243,12 +297,13 @@ class PowerBlock(nn.Module):
 
 
 class PowerTransformer(nn.Module):
-    """Power-style causal GELU decoder with explicit attention skip convention.
+    """Power-style causal decoder with explicit residual & positional convention.
 
     Global context:
-        With `d_model=128, num_layers=2, num_heads=4, d_mlp=512, vocab=99, num_classes=99,
-        seq_len=4 (five stored positions)` and LayerNorm, parameter count is 422,784 matching `ironjr/grokfast`
-        and `NiftyliuS/cliptogrok` (noting position_embeddings allocates 5 positions).
+        - `local_preln`: archived v1 block `x + A(LN(x))`, learned positions (422,784 params for p=97).
+        - `grokfast`: `LN(x) + A(LN(x))` with MHA init matching `ironjr/grokfast` & `NiftyliuS/cliptogrok`.
+        - `openai_postln`: `LN(x + A(x))`, ReLU FFN, fixed sinusoidal positions, no extra `ln_f`
+          matching `openai/grok/transformer.py`.
     """
 
     def __init__(
@@ -264,8 +319,18 @@ class PowerTransformer(nn.Module):
         self.num_classes = num_classes
         self.seq_len = seq_len
         self.token_embeddings = nn.Embedding(vocab_size, cfg.d_model)
-        # Allocate seq_len + 1 (5) positions matching upstream Decoder(seq_len=5) exact param count.
-        self.position_embeddings = nn.Embedding(seq_len + 1, cfg.d_model)
+        self.openai_postln = cfg.power_architecture == "openai_postln"
+        if self.openai_postln:
+            self.position_embeddings = None
+            self.register_buffer(
+                "sinusoidal_pos",
+                _sinusoidal_position_encoding(seq_len + 1, cfg.d_model),
+                persistent=False,
+            )
+        else:
+            # Allocate seq_len + 1 (5) positions matching upstream Decoder(seq_len=5) exact param count.
+            self.position_embeddings = nn.Embedding(seq_len + 1, cfg.d_model)
+            self.register_buffer("sinusoidal_pos", None, persistent=False)
         self.layers = nn.ModuleList(
             [
                 PowerBlock(
@@ -278,7 +343,9 @@ class PowerTransformer(nn.Module):
                 for _ in range(cfg.num_layers)
             ]
         )
-        self.ln_f = None if cfg.spherical_residuals else nn.LayerNorm(cfg.d_model)
+        self.ln_f = (
+            None if (cfg.spherical_residuals or self.openai_postln) else nn.LayerNorm(cfg.d_model)
+        )
         self.head = nn.Linear(cfg.d_model, num_classes, bias=False)
         self.register_buffer("positions", torch.arange(seq_len, dtype=torch.long), persistent=False)
 
@@ -294,19 +361,25 @@ class PowerTransformer(nn.Module):
         x: torch.Tensor,
         return_aux: bool = False,
     ) -> torch.Tensor | tuple[torch.Tensor, ForwardAux]:
-        h = self.token_embeddings(x) + self.position_embeddings(
-            self.positions[: x.shape[1]]
-        ).unsqueeze(0)
+        if self.openai_postln:
+            assert self.sinusoidal_pos is not None
+            h = self.token_embeddings(x) + self.sinusoidal_pos[: x.shape[1]].unsqueeze(0)
+        else:
+            assert self.position_embeddings is not None
+            h = self.token_embeddings(x) + self.position_embeddings(
+                self.positions[: x.shape[1]]
+            ).unsqueeze(0)
         v0: Optional[torch.Tensor] = None
         for idx, layer in enumerate(self.layers):
             h, v = layer(h, return_v=(return_aux and idx == 0))
             if idx == 0:
                 v0 = v
-        final_h = (
-            _unit_sphere_project(h[:, -1, :])
-            if self.ln_f is None
-            else self.ln_f(h[:, -1, :])
-        )
+        if self.cfg.spherical_residuals:
+            final_h = _unit_sphere_project(h[:, -1, :])
+        elif self.ln_f is not None:
+            final_h = self.ln_f(h[:, -1, :])
+        else:
+            final_h = h[:, -1, :]
         if self.cfg.normalized_readout:
             h_norm = _unit_sphere_project(final_h)
             w_norm = _unit_sphere_project(self.head.weight)

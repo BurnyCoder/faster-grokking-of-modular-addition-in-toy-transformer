@@ -74,6 +74,8 @@ class TaskConfig:
     batch_size: Optional[int] = None  # None = full-batch (Nanda 1L default)
     drop_last: bool = False
     power_exact_vocab_logits: bool = True  # Matches cliptogrok/grokfast (p+2 logits)
+    # "ordered" matches Power/Nanda; "unordered" groups {(a,b),(b,a)} wholly in one split.
+    split_mode: Literal["ordered", "unordered"] = "ordered"
 
 
 @dataclass
@@ -93,8 +95,9 @@ class ModelConfig:
     normalized_readout: bool = False  # Track 2 unit-norm readout with scale tau
     readout_tau: float = 10.0
     spherical_residuals: bool = False  # Track 2 Yildirim 2603.05228 negative control
-    # Old JSON has no selector. Preserve its unnormalized attention skip.
-    power_architecture: Literal["local_preln", "grokfast"] = "local_preln"
+    # Old JSON has no selector. Preserve its unnormalized attention skip ("local_preln").
+    # "grokfast" matches ironjr/grokfast & cliptogrok; "openai_postln" matches openai/grok.
+    power_architecture: Literal["local_preln", "grokfast", "openai_postln"] = "local_preln"
     scale_readout_with_embeddings: bool = False  # True only for the historical Nanda intervention
 
 
@@ -132,19 +135,27 @@ class OptimizerConfig:
     kfac_refresh_k: int = 4
     kfac_beta_b: float = 0.97
     kfac_eig_floor: float = 1e-6
+    # True = v1 local trace-norm before EMA; False = trace-preserving Che Eqs. 17-22 EMA.
+    kfac_pre_normalize_b: bool = True
     # AngularMuown / NorMuon / MuonHyperball parameters
     angular_c: float = 0.001
     angular_p: float = 1.0
     angular_warmup: int = 100
+    angular_warmup_radial: bool = False  # Warm up radial Adam LR alongside angular LR when True.
+    angular_radial_wd: Optional[float] = None  # Optional override for shrinkage-matched ablations.
     hyperball_radius: Optional[float] = None
     # Composable interventions (strictly toggled for clean causal ablations)
     row_clip_max_norm: Optional[float] = None  # Post-step per-row L2 clip (init_norm=None in Track 1A)
-    row_clip_1d: bool = False  # Include 1D gains and biases when enabled. Position tables still excluded.
+    row_clip_1d: bool = False  # Include 1D gains and biases when enabled.
+    row_clip_skip_pos: bool = True  # True = Track 1A default; False = upstream cliptogrok mask.
     use_orthograd_interface: bool = False  # OrthoGrad on embeddings & readout only
     use_grokfast_ema: bool = False
     grokfast_alpha: float = 0.98
     grokfast_lamb: float = 2.0
     cautious_scale_wd: bool = False  # Strictly False by default (avoids 2411.16085 Alg. 2 confound)
+    # Isolates C-Muon mask vs norm boost: "active_frac" (v1), "frobenius_match", or "none".
+    cautious_rescale: Literal["active_frac", "frobenius_match", "none"] = "active_frac"
+    haar_correct: bool = False  # True applies Mezzadri (2007) QR sign correction in random_ortho.
     egd_rank: Optional[int] = 36
     gradnorm_c: float = 1.0
     capturable: bool = False  # Set True automatically when execution_mode == "cudagraph"
@@ -166,6 +177,10 @@ class TrainConfig:
     device: str = "cuda"
     save_checkpoint: bool = False
     resume_from: Optional[str] = None
+    checkpoint_every_steps: int = 0  # Periodic atomic .resume.* crash-recovery snapshot cadence
+    checkpoint_every_minutes: float = 0.0  # Wall-clock fallback snapshot cadence in minutes
+    save_milestone_checkpoints: bool = False  # Save H4 milestone snapshots at T_tr99/T_f99/T_s99
+    deterministic_algorithms: bool = False  # Opt-in torch.use_deterministic_algorithms(True)
     live_dashboard_url: Optional[str] = None
     log_dir: str = "logs"
     results_dir: str = "results"

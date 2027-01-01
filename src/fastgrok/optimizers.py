@@ -41,7 +41,7 @@ from lion_pytorch import Lion
 from fastgrok.config import OptimizerConfig
 from fastgrok.vendor.egd import apply_egd_preconditioner
 from fastgrok.vendor.grokfast import gradfilter_ema
-from fastgrok.vendor.norms import clip_weight_norms
+from fastgrok.vendor.norms import DEFAULT_SKIP_PATTERNS, UPSTREAM_SKIP_PATTERNS, clip_weight_norms
 from fastgrok.vendor.orthograd import orthogonalize_gradients_to_weights
 
 
@@ -89,9 +89,9 @@ def polar_factor(
         return out.to(mat.dtype)
 
     coeff_type = "polar_express" if method == "polar_express" else "simple"
-    # Replace exact-zero tensor with identity-like dummy inside newton_schulz, then mask out.
+    # Replace exact-zero tensor with an on-device non-zero dummy (CUDAGraph-safe: no CPU->GPU copy).
     dummy = torch.zeros_like(mat32)
-    dummy[0, 0] = 1.0
+    dummy[:1, :1].fill_(1.0)
     ns_in = torch.where(is_zero, dummy, safe_mat)
     prec = "medium" if polar_dtype == "bfloat16" else "highest"
     with eo_utils.fp32_matmul_precision(prec):
@@ -126,14 +126,15 @@ def _make_eo_ortho_fn(
     return _fn
 
 
-def oas_shrinkage_fp64(cov: torch.Tensor, n_samples: int) -> torch.Tensor:
-    """Trace-normalized Oracle Approximating Shrinkage (OAS) in float64.
+def oas_shrinkage_fp64(cov: torch.Tensor, n_samples: int, *, preserve_trace: bool = False) -> torch.Tensor:
+    """Oracle Approximating Shrinkage (OAS) in float64.
 
     Local explanation:
-        Normalizes `cov` by its mean diagonal variance `tr(S)/d` so `tr(S_norm) = d`
-        (preventing float32/float64 underflow of `tr(S^2)` near zero training loss)
-        and computes Chen et al. (2010) / Che (2026, arXiv:2608.09763 Eq. 17-18) OAS
-        shrinkage entirely on-device without CPU `.item()` stalls.
+        Computes the scale-invariant OAS shrinkage weight `lam` on `S_norm = S / mean_var`
+        so `tr(S^2)` cannot underflow near zero training loss. When `preserve_trace=False`
+        (v1 local default), returns trace-normalized `(1 - lam) S_norm + lam I`. When
+        `preserve_trace=True` (Che 2026 Eqs. 17-18), rescales by `mean_var` so
+        `tr(S_shrunk) == tr(S)` before backward EMA smoothing.
     """
     d = cov.shape[0]
     S = cov.to(torch.float64)
@@ -151,7 +152,48 @@ def oas_shrinkage_fp64(cov: torch.Tensor, n_samples: int) -> torch.Tensor:
     bad_denom = (~torch.isfinite(denom)) | (denom <= 1e-30) | (~torch.isfinite(S_norm).all())
     safe_denom = torch.where(bad_denom, torch.ones_like(denom), denom)
     lam = torch.where(bad_denom, torch.ones_like(denom), (num / safe_denom).clamp(0.0, 1.0))
-    return torch.where(bad_denom, eye, (1.0 - lam) * S_norm + lam * eye)
+    shrunk_norm = torch.where(bad_denom, eye, (1.0 - lam) * S_norm + lam * eye)
+    if preserve_trace:
+        # Preserve original trace scale while returning a zero matrix for degenerate zero input.
+        return torch.where(bad, torch.zeros_like(eye), shrunk_norm * safe_mv)
+    return shrunk_norm
+
+
+def _unnormalized_gram_fp64(mat: torch.Tensor) -> torch.Tensor:
+    """Compute true un-normalized Gram `(M^T M) / N` in float64 without float32 underflow.
+
+    Local explanation:
+        Rescales by `max_abs` in float64 before the GEMM and multiplies back by `max_abs^2`
+        in float64, keeping exact relative step magnitudes down to `~1e-150` entries for
+        Che (2026) Eqs. 17-22 trace-preserving backward EMA (`kfac_pre_normalize_b=False`).
+    """
+    d = mat.shape[-1]
+    if mat.numel() == 0:
+        return torch.zeros((d, d), dtype=torch.float64, device=mat.device)
+    mat64 = mat.to(torch.float64)
+    n_tok = max(int(mat64.shape[0]), 1)
+    max_abs = mat64.abs().amax()
+    is_zero = (~torch.isfinite(max_abs)) | (max_abs <= 1e-150)
+    safe_scale = torch.where(is_zero, torch.ones_like(max_abs), max_abs)
+    unit = torch.where(is_zero, torch.zeros_like(mat64), mat64 / safe_scale)
+    gram = ((unit.T @ unit) / float(n_tok)) * (safe_scale * safe_scale)
+    return torch.where(is_zero, torch.zeros((d, d), dtype=torch.float64, device=mat.device), gram)
+
+
+def _normalize_spd_for_eigh(mat_fp64: torch.Tensor) -> torch.Tensor:
+    """Normalize a positive-semidefinite matrix by its mean diagonal right before `eigh`.
+
+    Global context:
+        Scaling `B_bar` by a positive scalar `c` scales `P_B = B_bar^{-1/4}` by `c^{-1/4}`,
+        which cancels identically inside Go-MUON's Frobenius grafting step while keeping
+        `eig_floor` well-conditioned relative to the matrix scale.
+    """
+    d = mat_fp64.shape[0]
+    eye = torch.eye(d, dtype=torch.float64, device=mat_fp64.device)
+    mv = torch.trace(mat_fp64) / float(d)
+    bad = (~torch.isfinite(mv)) | (mv <= 1e-300)
+    safe_mv = torch.where(bad, torch.ones_like(mv), mv)
+    return torch.where(bad, eye, mat_fp64 / safe_mv)
 
 
 def inv_fourth_root_spd(mat_fp64: torch.Tensor, eig_floor: float = 1e-6) -> torch.Tensor:
@@ -236,8 +278,10 @@ class GoMuonOptimizer(torch.optim.Optimizer):
         polar_steps: int = 5,
         polar_dtype: str = "float32",
         spectral_scale: bool = True,
+        pre_normalize_b: bool = True,
     ) -> None:
         self.linear_modules = linear_modules
+        self.pre_normalize_b = bool(pre_normalize_b)
         params = [mod.weight for mod in linear_modules]
         defaults = dict(
             lr=lr,
@@ -250,6 +294,7 @@ class GoMuonOptimizer(torch.optim.Optimizer):
             polar_steps=polar_steps,
             polar_dtype=polar_dtype,
             spectral_scale=spectral_scale,
+            pre_normalize_b=self.pre_normalize_b,
         )
         super().__init__(params, defaults)
         self.step_count: int = 0
@@ -297,7 +342,8 @@ class GoMuonOptimizer(torch.optim.Optimizer):
                 g2d = g_act.reshape(-1, g_act.shape[-1])
                 n_tok = int(x2d.shape[0])
                 self._last_a[w] = (_normalized_gram_fp64(x2d), n_tok)
-                self._last_b[w] = (_normalized_gram_fp64(g2d), n_tok)
+                b_gram = _normalized_gram_fp64(g2d) if self.pre_normalize_b else _unnormalized_gram_fp64(g2d)
+                self._last_b[w] = (b_gram, n_tok)
 
             self._handles.append(mod.register_forward_hook(_fwd_hook))
             self._handles.append(mod.register_full_backward_hook(_bwd_hook))
@@ -370,14 +416,15 @@ class GoMuonOptimizer(torch.optim.Optimizer):
             if refresh_now and w in self._last_a and w in self._last_b:
                 cov_a, n_a = self._last_a.pop(w)
                 cov_b, n_b = self._last_b.pop(w)
-                a_shrunk = oas_shrinkage_fp64(cov_a, n_a)
-                b_shrunk = oas_shrinkage_fp64(cov_b, n_b)
+                a_shrunk = oas_shrinkage_fp64(cov_a, n_a, preserve_trace=False)
+                b_shrunk = oas_shrinkage_fp64(cov_b, n_b, preserve_trace=(not self.pre_normalize_b))
                 if state["B_bar"] is None:
                     state["B_bar"] = b_shrunk
                 else:
                     state["B_bar"] = ema_decay * state["B_bar"] + (1.0 - ema_decay) * b_shrunk
                 pending_by_dim.setdefault(n, []).append((state, "P_A", a_shrunk))
-                pending_by_dim.setdefault(m, []).append((state, "P_B", state["B_bar"]))
+                b_for_eigh = state["B_bar"] if self.pre_normalize_b else _normalize_spd_for_eigh(state["B_bar"])
+                pending_by_dim.setdefault(m, []).append((state, "P_B", b_for_eigh))
 
         for entries in pending_by_dim.values():
             roots = inv_fourth_root_spd_batch([e[2] for e in entries], eig_floor=eig_floor)
@@ -438,6 +485,7 @@ class AngularMuownOptimizer(torch.optim.Optimizer):
         radial_beta1: float = 0.9,
         beta2: float = 0.98,
         weight_decay: float = 0.0,
+        radial_weight_decay: Optional[float] = None,
         angular_c: float = 0.001,
         angular_p: float = 1.0,
         angular_warmup: int = 100,
@@ -452,6 +500,7 @@ class AngularMuownOptimizer(torch.optim.Optimizer):
             radial_beta1=radial_beta1,
             beta2=beta2,
             weight_decay=weight_decay,
+            radial_weight_decay=weight_decay if radial_weight_decay is None else radial_weight_decay,
             angular_c=angular_c,
             angular_p=angular_p,
             angular_warmup=angular_warmup,
@@ -486,7 +535,7 @@ class AngularMuownOptimizer(torch.optim.Optimizer):
             mom = group["momentum"]
             r_beta1 = group["radial_beta1"]
             beta2 = group["beta2"]
-            wd = group["weight_decay"]
+            wd = group["radial_weight_decay"]
             c = group["angular_c"]
             p_exp = group["angular_p"]
             tw = group["angular_warmup"]
@@ -607,7 +656,10 @@ class CautiousMuon(torch.optim.Optimizer):
         polar_steps: int = 5,
         polar_dtype: str = "float32",
         spectral_scale: bool = True,
+        cautious_rescale: str = "active_frac",
     ) -> None:
+        if cautious_rescale not in ("active_frac", "frobenius_match", "none"):
+            raise ValueError(f"Unknown cautious_rescale: {cautious_rescale!r}")
         defaults = dict(
             lr=lr,
             momentum=momentum,
@@ -617,6 +669,7 @@ class CautiousMuon(torch.optim.Optimizer):
             polar_steps=polar_steps,
             polar_dtype=polar_dtype,
             spectral_scale=spectral_scale,
+            cautious_rescale=cautious_rescale,
         )
         super().__init__(params, defaults)
 
@@ -631,6 +684,7 @@ class CautiousMuon(torch.optim.Optimizer):
             beta = group["momentum"]
             wd = group["weight_decay"]
             nesterov = group["nesterov"]
+            rescale_mode = group["cautious_rescale"]
             for p in group["params"]:
                 if p.grad is None or p.ndim != 2:
                     continue
@@ -649,31 +703,52 @@ class CautiousMuon(torch.optim.Optimizer):
                     polar_dtype=group["polar_dtype"],
                 )
                 mask = (u * g > 0).to(g.dtype)
-                c_scale = 1.0 / mask.mean().clamp(min=1e-2)
+                masked = u * mask
+                if rescale_mode == "active_frac":
+                    c_scale = 1.0 / mask.mean().clamp(min=1e-2)
+                    upd = masked * c_scale
+                elif rescale_mode == "frobenius_match":
+                    # Preserve exact Frobenius norm ||u||_F of the unmasked polar factor.
+                    u_norm = torch.linalg.vector_norm(u)
+                    m_norm = torch.linalg.vector_norm(masked)
+                    upd = torch.where(
+                        m_norm <= 1e-12,
+                        torch.zeros_like(masked),
+                        masked * (u_norm / m_norm.clamp(min=1e-12)),
+                    )
+                else:
+                    upd = masked
                 aspect = math.sqrt(max(1.0, float(m) / float(n))) if group["spectral_scale"] else 1.0
                 if wd > 0.0:
                     p.mul_(1.0 - lr * wd)
-                p.add_((u * mask) * c_scale, alpha=-lr * aspect)
+                p.add_(upd, alpha=-lr * aspect)
         return loss
 
 
 class RandomOrthogonalControlOptimizer(torch.optim.Optimizer):
     """Negative control replacing polar orthogonalization with random semi-orthogonal matrices."""
 
-    def __init__(self, params, lr: float = 0.02, weight_decay: float = 0.1) -> None:
-        super().__init__(params, dict(lr=lr, weight_decay=weight_decay))
+    def __init__(self, params, lr: float = 0.02, weight_decay: float = 0.1, haar_correct: bool = False) -> None:
+        super().__init__(params, dict(lr=lr, weight_decay=weight_decay, haar_correct=bool(haar_correct)))
 
     @torch.no_grad()
     def step(self, closure=None):
         for group in self.param_groups:
             lr = group["lr"]
             wd = group["weight_decay"]
+            haar_correct = group["haar_correct"]
             for p in group["params"]:
                 if p.grad is None or p.ndim != 2:
                     continue
                 m, n = p.shape
                 rand_mat = torch.randn((max(m, n), min(m, n)), device=p.device, dtype=torch.float32)
-                q, _ = torch.linalg.qr(rand_mat, mode="reduced")
+                q, r = torch.linalg.qr(rand_mat, mode="reduced")
+                if haar_correct:
+                    # Mezzadri (2007, arXiv:math-ph/0609050 p. 18) diagonal sign correction
+                    # removes LAPACK/cuSOLVER QR sign bias to obtain Haar-uniform orientation.
+                    diag_r = torch.diagonal(r, 0)
+                    signs = torch.where(diag_r >= 0, torch.ones_like(diag_r), -torch.ones_like(diag_r))
+                    q = q * signs.unsqueeze(0)
                 if m < n:
                     q = q.T
                 aspect = math.sqrt(max(1.0, float(m) / float(n)))
@@ -704,6 +779,10 @@ class CompositeOptimizer:
         self._base_lrs: list[list[float]] = [
             [float(g["lr"]) for g in opt.param_groups] for opt in optimizers
         ]
+        self._base_radial_lrs: list[list[Optional[float]]] = [
+            [float(g["radial_lr"]) if "radial_lr" in g else None for g in opt.param_groups]
+            for opt in optimizers
+        ]
         self.go_muon: Optional[GoMuonOptimizer] = next(
             (o for o in optimizers if isinstance(o, GoMuonOptimizer)), None
         )
@@ -721,9 +800,11 @@ class CompositeOptimizer:
         if w <= 0:
             return
         factor = 1.0 if (self.step_idx + 1) >= w else float(self.step_idx + 1) / float(w)
-        for opt, base_lrs in zip(self.optimizers, self._base_lrs):
-            for group, base_lr in zip(opt.param_groups, base_lrs):
+        for opt, base_lrs, base_rad_lrs in zip(self.optimizers, self._base_lrs, self._base_radial_lrs):
+            for group, base_lr, base_rad in zip(opt.param_groups, base_lrs, base_rad_lrs):
                 group["lr"] = base_lr * factor
+                if self.cfg.angular_warmup_radial and base_rad is not None:
+                    group["radial_lr"] = base_rad * factor
 
     def step(self) -> None:
         self._apply_warmup()
@@ -757,11 +838,13 @@ class CompositeOptimizer:
         for opt in self.optimizers:
             opt.step()
 
-        # Post-step per-row L2 weight norm clipping on 2D decoder weights (clip_1d=False in Track 1A).
+        # Post-step per-row L2 weight norm clipping on decoder weights.
         if self.cfg.row_clip_max_norm is not None and self.cfg.row_clip_max_norm > 0.0:
+            skip_pats = DEFAULT_SKIP_PATTERNS if self.cfg.row_clip_skip_pos else UPSTREAM_SKIP_PATTERNS
             clip_weight_norms(
                 self.model,
                 max_norm=self.cfg.row_clip_max_norm,
+                skip_patterns=skip_pats,
                 clip_1d=self.cfg.row_clip_1d,
             )
 
@@ -830,6 +913,8 @@ def build_optimizer(model: nn.Module, cfg: OptimizerConfig) -> CompositeOptimize
         raise ValueError(f"{cfg.name} requires nesterov=True")
     if cfg.name == "c_muon" and cfg.cautious_scale_wd:
         raise ValueError("c_muon requires cautious_scale_wd=False (only c_adamw supports scaling decay)")
+    if cfg.name == "c_muon" and cfg.cautious_rescale not in ("active_frac", "frobenius_match", "none"):
+        raise ValueError(f"Unknown cautious_rescale: {cfg.cautious_rescale!r}")
     if cfg.name == "go_muon" and cfg.apply_spectral_to_embed_head:
         raise ValueError("go_muon requires hidden nn.Linear modules; set apply_spectral_to_embed_head=False")
     if cfg.name == "muon_hyperball" and cfg.row_clip_max_norm is not None and cfg.row_clip_max_norm > 0.0:
@@ -979,6 +1064,7 @@ def build_optimizer(model: nn.Module, cfg: OptimizerConfig) -> CompositeOptimize
                 radial_beta1=cfg.beta1,
                 beta2=cfg.beta2,
                 weight_decay=cfg.weight_decay,
+                radial_weight_decay=cfg.angular_radial_wd,
                 angular_c=cfg.angular_c,
                 angular_p=cfg.angular_p,
                 angular_warmup=cfg.angular_warmup,
@@ -1001,6 +1087,7 @@ def build_optimizer(model: nn.Module, cfg: OptimizerConfig) -> CompositeOptimize
                 polar_steps=cfg.polar_steps,
                 polar_dtype=cfg.polar_dtype,
                 spectral_scale=cfg.spectral_scale,
+                cautious_rescale=cfg.cautious_rescale,
             )
         )
         if aux_params:
@@ -1019,6 +1106,7 @@ def build_optimizer(model: nn.Module, cfg: OptimizerConfig) -> CompositeOptimize
                 polar_steps=cfg.polar_steps,
                 polar_dtype=cfg.polar_dtype,
                 spectral_scale=cfg.spectral_scale,
+                pre_normalize_b=cfg.kfac_pre_normalize_b,
             )
         )
         if aux_params:
@@ -1060,6 +1148,7 @@ def build_optimizer(model: nn.Module, cfg: OptimizerConfig) -> CompositeOptimize
                 matrix_params,
                 lr=cfg.lr,
                 weight_decay=cfg.weight_decay,
+                haar_correct=cfg.haar_correct,
             )
         )
         if aux_params:
