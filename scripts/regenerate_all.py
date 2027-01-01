@@ -238,7 +238,7 @@ def public_checkpoints(records):
     """Derive links, settings and individual outcomes from the matching public run."""
     manifest = json.loads((GENERATED_DIR / "hub.json").read_bytes())
     lookup = {r["run_id"]: r for r in records}
-    lines = ["| Origin | Checkpoint and settings | Seed | Sustained start | Saved update |",
+    lines = ["| Origin | Checkpoint and settings | Seed | Steps to sustained accuracy ↓ | Saved update |",
              "|---|---|---:|---:|---:|"]
     for model in reversed(manifest):
         run = lookup[model["id"]]
@@ -647,7 +647,7 @@ def build_stage3_3seed_table(records: list[dict[str, Any]]) -> str:
     if not stats:
         return ""
     lines = [
-        "| Rank | Origin | Method (prior `log1p`-CE unless noted) · our Nanda-style 1L `p=113` 30%, `10k+5k` | `s101 / s102 / s103` `T_s99` | Median `T_s99` | Mean `T_s99` | Median `W_s99` | Collapsed Seeds | Median `N_eff` / `cfam` |",
+        "| Rank ↓ | Origin | Method (prior `log1p`-CE unless noted) · our Nanda-style 1L `p=113` 30%, `10k+5k` | Steps by seed ↓ | Median steps ↓ | Mean steps ↓ | Median seconds ↓ | Seeds with collapse ↓ | Median `N_eff` / `cfam` (diagnostics) |",
         "| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for rank, d in enumerate(stats, 1):
@@ -658,10 +658,14 @@ def build_stage3_3seed_table(records: list[dict[str, Any]]) -> str:
         lines.append(
             f"| {rank} | {origin} | {d['label']} | `{per_seed}` | **{d['med_t_str']}** | {d['mean_t_str']} | **{d['med_w_str']}** | `{d['col_seeds']}/3` | `{d['med_neff']:.1f}` / `{cfam}` |"
         )
-    lines.extend(["", "T_s99 is the start step of a sustained 99% interval. W_s99 is the recorded time to that step in seconds. "
-                  "DNF means no qualifying interval within budget. The order uses median step, number of seeds with a collapse, mean step and median training time. Non-finishers rank at budget + 1. "
-                  "The mean step and median time require all three observations. N_eff uses uncentered Fourier power. "
-                  "A dash for cfam means at least one seed lacks a class-centered addition-family power share."])
+    lines.extend(["", "Fewer steps (`T_s99`) and seconds (`W_s99`) to sustained 99% accuracy are better. "
+                  "Steps are shown for seeds 101 / 102 / 103. "
+                  "We rank by median steps, then seeds with a collapse, mean steps and median seconds. "
+                  "DNF means no qualifying interval within budget. Non-finishers rank at budget + 1. "
+                  "The mean step and median time require all three observations.", "",
+                  "**No preferred direction.** `N_eff` is the effective number of Fourier modes based on uncentered power. "
+                  "`cfam` measures the class-centered share of power in the addition family. "
+                  "A dash means at least one seed lacks that measurement."])
     return "\n".join(lines)
 
 
@@ -1037,7 +1041,7 @@ def main() -> None:
     if s4_power50_table:
         (GENERATED_DIR / "stage4_power50_table.md").write_text(s4_power50_table + "\n", encoding="utf-8")
         inject_block(PROJECT_ROOT / "README.md", "STAGE4_PROGRESS", s4_progress)
-        inject_block(PROJECT_ROOT / "README.md", "STAGE4_POWER50_TABLE", tables.grouped(power50, credit=True))
+        inject_block(PROJECT_ROOT / "README.md", "STAGE4_POWER50_TABLE", tables.grouped(power50, for_readme=True))
         inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage4" / "experiment.md", "STAGE4_PROGRESS", s4_progress)
         inject_block(PROJECT_ROOT / "reports" / "experiments" / "stage4" / "experiment.md", "STAGE4_POWER50_TABLE", s4_power50_table)
     s4_all = [r for r in records if r["stage"] == "stage4"]

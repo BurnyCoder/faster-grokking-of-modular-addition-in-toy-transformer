@@ -1,4 +1,4 @@
-| Rank | Origin | Method (prior `log1p`-CE unless noted) · our Nanda-style 1L `p=113` 30%, `10k+5k` | `s101 / s102 / s103` `T_s99` | Median `T_s99` | Mean `T_s99` | Median `W_s99` | Collapsed Seeds | Median `N_eff` / `cfam` |
+| Rank ↓ | Origin | Method (prior `log1p`-CE unless noted) · our Nanda-style 1L `p=113` 30%, `10k+5k` | Steps by seed ↓ | Median steps ↓ | Mean steps ↓ | Median seconds ↓ | Seeds with collapse ↓ | Median `N_eff` / `cfam` (diagnostics) |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | 1 | **Our recipe** · Hübler et al.’s optimizer + prior methods | Selected B: AngularMuown (PE5, lr=0.10, wd=0.50, no-clip) | `460 / 450 / 400` | **450** | 436.7 | **14.29 s** | `0/3` | `2.6` / `98.9%` |
 | 2 | **Our recipe** · Hübler et al.’s optimizer + prior methods | CandB-Pool: AngularMuown (PE5, lr=0.10, wd=0.35, no-clip) | `470 / 630 / 480` | **480** | 526.7 | **14.83 s** | `0/3` | `1.9` / `99.0%` |
@@ -21,4 +21,6 @@
 | 19 | **Prior baseline** · Loshchilov and Hutter | Baseline: AdamW + RowClip (c=4.0, lr=3e-3, wd=3.0) | `2,450 / DNF / DNF` | **DNF** | unresolved | **unresolved** | `2/3` | `1.4` / `—` |
 | 20 | **Prior baseline** · Loshchilov and Hutter | Baseline: AdamW (lr=3e-3, wd=3.0) | `3,100 / DNF / DNF` | **DNF** | unresolved | **unresolved** | `2/3` | `1.6` / `—` |
 
-T_s99 is the start step of a sustained 99% interval. W_s99 is the recorded time to that step in seconds. DNF means no qualifying interval within budget. The order uses median step, number of seeds with a collapse, mean step and median training time. Non-finishers rank at budget + 1. The mean step and median time require all three observations. N_eff uses uncentered Fourier power. A dash for cfam means at least one seed lacks a class-centered addition-family power share.
+Fewer steps (`T_s99`) and seconds (`W_s99`) to sustained 99% accuracy are better. Steps are shown for seeds 101 / 102 / 103. We rank by median steps, then seeds with a collapse, mean steps and median seconds. DNF means no qualifying interval within budget. Non-finishers rank at budget + 1. The mean step and median time require all three observations.
+
+**No preferred direction.** `N_eff` is the effective number of Fourier modes based on uncentered power. `cfam` measures the class-centered share of power in the addition family. A dash means at least one seed lacks that measurement.
