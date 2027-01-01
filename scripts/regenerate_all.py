@@ -968,6 +968,10 @@ def main() -> None:
     parser.add_argument("--tables-only", action="store_true", help="Skip the browser and manuscript build")
     parser.add_argument("--skip-browser", action="store_true", help="Reuse saved screenshots")
     args = parser.parse_args()
+    from january_tables import write as january_evidence
+    note = january_evidence()
+    inject_block(PROJECT_ROOT / "README.md", "JANUARY",
+                 "**[Independent CPU check](reports/generated/january.md#independent-predictions-and-swaps).** " + note)
     reconstruct()
     tables = Tables()
     records = load_all_results()

@@ -7,7 +7,7 @@ Global context:
       - Explicit DNF separation (`dnf_tr` vs `dnf_te`), post-crossing min accuracy,
         count of evaluations below 95% after crossing 99%, and capped time per run.
         Computing a restricted mean requires aggregation across runs.
-      - Fourier diagnostics (Janati et al., 2026, arXiv:2608.07436 §5/App. L;
+      - Fourier diagnostics (Janati et al., 2026, https://arxiv.org/pdf/2608.07436v2 §5/App. K;
         Wang, 2026, arXiv:2607.20512 §4): task-aligned `(k, k)` addition-family non-constant
         power share, adaptive `K_95`, multi-prefix restricted/excluded loss (`K in {5, 10, 20}`),
         and explicitly disambiguated IPR concentration (`sum q_i^2`) vs. effective mode count
