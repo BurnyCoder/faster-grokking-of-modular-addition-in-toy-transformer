@@ -21,6 +21,42 @@ $env:PYTHONUTF8 = "1"
 
 The build regenerates the screening tables, curves, website data, images, animation, printable poster, paper and summary. It uses installed Chrome or Edge on Windows. If neither is installed, use `& $py -m playwright install chromium` first. Use `--skip-browser` to reuse the existing screenshots or `--tables-only` to skip all image rendering, browser checks and the paper. New source data must be reviewed before updating the comparison identities. The frozen publication assumes the current screening records. It deliberately stops on conflicting summaries or ambiguous groups. The archived time counters and hardware samples are observations from prior runs.
 
+## Reproduce the January 2027 audit
+
+The [independent review](../reports/reviews/2027-01-01-independent.md) uses the
+[fixed selection](../results/2027-01-01/selection.json). Its
+[per-run results](../reports/generated/january.md) separate a terminal check
+from evidence of sustained performance. Rebuild the publication with the
+command above. That command recomputes every history from the stage JSON and
+logs and verifies the tracked January ledger without running inference.
+
+Use the CPU environment above for the optional independent scoring commands.
+The first one downloads just the selected public subset from
+[pinned Hub revisions](../reports/generated/hub.json). The second requires
+all files in the manifest, including local controls. Both check tensor hashes,
+metadata and split definitions. Outputs must be new paths.
+
+```powershell
+& $py scripts/january_scores.py --public --output build/january-public-recheck.json
+& $py scripts/january_scores.py --output build/january-local-recheck.json
+```
+
+Compare by run ID against [scores.json](../results/2027-01-01/scores.json).
+Require the exact counts, example decisions and labels. Compare numeric-logit
+power shares with the [specified tolerance](../reports/january-protocol.md).
+The one-layer controls without public weights are the matched no-clip GO-MUON,
+the nearby Muon setting and both Harmonic exponents. Anyone can check their
+saved results and logs. A clone alone cannot reproduce those four forward passes.
+The selected one-layer Muon **baseline** itself lacks saved weights even locally.
+Its history is included in the comparison.
+
+The [reconstruction script](../scripts/january.py) writes the derived
+[history ledger](../results/2027-01-01/histories.json) when run directly.
+Retain the checked-in ledger and original stage histories when investigating
+new measurements. The two observed thresholds are calculated before rounding.
+The full tests independently reconstruct the ordered partitions and example
+answers, including the random-label control and permutation order.
+
 ## Selective check of the Harmonic controls
 
 The [record check plan](../reports/record-check-plan.md) restricts new model evaluation to unresolved questions. The two retained Harmonic checkpoints allow a comparison of the historical distance calculation with direct distances on the same hidden vectors. With both local weights and their metadata present, run `& $py scripts/recheck_harmonic.py --output build/harmonic.json` once. Choose a new output file on subsequent runs. This checks terminal decisions only.

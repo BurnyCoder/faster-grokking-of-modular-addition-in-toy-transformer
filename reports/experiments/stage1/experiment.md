@@ -1,5 +1,8 @@
 # Stage 1 · Single-seed pilot of candidate A
 
+The [independent terminal check](../../generated/january.md#independent-predictions-and-swaps)
+verified the final correct count. The pilot still missed the sustained target.
+
 [Run record](../../../results/stage1/S1-01_candA_go_muon_pe5_rowclip_s101.json) · [Earlier log](../../../logs/S1-01_candA_go_muon_pe5_rowclip_s101_20261230_170328.log) · [Completed log](../../../logs/S1-01_candA_go_muon_pe5_rowclip_s101_20261230_175109.log) · [Checkpoint](https://huggingface.co/BurnyCoder/fastgrok-s1-01-candA-go-muon-nanda1l-p113) · [Lessons](learnings.md)
 
 ## Question and design

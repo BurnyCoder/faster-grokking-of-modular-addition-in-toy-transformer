@@ -45,6 +45,19 @@ from fastgrok.vendor.norms import clip_weight_norms
 from fastgrok.vendor.orthograd import orthogonalize_gradients_to_weights
 
 
+def _validate_polar(method: str, steps: int, dtype: str) -> None:
+    """Reject silent algorithm substitutions in JSON manifests and direct calls."""
+    # Literal annotations do not validate runtime input. A typo used to select
+    # the simple polynomial, including when a run purported to use the SVD.
+    # https://docs.python.org/3/library/typing.html#typing.Literal
+    if method not in ("polar_express", "ns5", "svd"):
+        raise ValueError(f"Unknown polar_method: {method!r}")
+    if dtype not in ("float32", "bfloat16") or (method == "svd" and dtype != "float32"):
+        raise ValueError(f"Unsupported polar_dtype {dtype!r} for {method}")
+    if method != "svd" and (type(steps) is not int or steps < 1):
+        raise ValueError("Polynomial polar_steps must be a positive integer")
+
+
 def polar_factor(
     mat: torch.Tensor,
     method: str = "polar_express",
@@ -60,6 +73,7 @@ def polar_factor(
         Review #2 C9), and scale-normalizes in float64 before exact compact SVD to avoid
         LAPACK/cuSOLVER float32 underflow at tiny post-memorization gradients.
     """
+    _validate_polar(method, steps, polar_dtype)
     mat32 = mat.to(torch.float32)
     # Squaring tiny entries in float32 can underflow before normalization.
     # Only an exactly zero input should short-circuit the polar iteration.
@@ -808,6 +822,14 @@ def _split_model_parameters(
 
 def build_optimizer(model: nn.Module, cfg: OptimizerConfig) -> CompositeOptimizer:
     """Construct the requested upstream optimizer or explicitly documented variant."""
+    # Fail before any parameter mutation or hook registration. The two local
+    # lookaheads are fixed by Che Eq. 31 and Hübler et al. Algorithm 1.
+    if cfg.name in ("muon", "lean5", "normuon", "muon_hyperball", "angular_muown", "c_muon", "go_muon", "scion"):
+        _validate_polar(cfg.polar_method, cfg.polar_steps, cfg.polar_dtype)
+    if cfg.name in ("go_muon", "angular_muown") and not cfg.nesterov:
+        raise ValueError(f"{cfg.name} requires nesterov=True")
+    if cfg.name == "c_muon" and cfg.cautious_scale_wd:
+        raise ValueError("c_muon requires cautious_scale_wd=False (only c_adamw supports scaling decay)")
     if cfg.name == "go_muon" and cfg.apply_spectral_to_embed_head:
         raise ValueError("go_muon requires hidden nn.Linear modules; set apply_spectral_to_embed_head=False")
     if cfg.name == "muon_hyperball" and cfg.row_clip_max_norm is not None and cfg.row_clip_max_norm > 0.0:

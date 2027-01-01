@@ -1,5 +1,9 @@
 # Stage 3 · Choosing candidates on screening data
 
+See the [grid chronology and control matching](../../reviews/2027-01-01-optimizers.md)
+and [Harmonic and operand-swap checks](../../generated/january.md#independent-predictions-and-swaps).
+The selected one-layer A learning rate was used before the amendment listing it.
+
 [Run records](../../../results/stage3/) · [All configurations](../../generated/configurations.md) · [Lessons](learnings.md) · [Protocol](../../preregistration.md)
 
 Which training recipes merit a fresh test? S3-00 revisited numerical diagnostics. S3-01 explored alternatives for candidate B. S3-02 changed the objective or readout. S3-03 through S3-05 expanded baseline and candidate settings and repeated selected comparisons. The [stage registry](../../../scripts/run_stage.py) and saved configurations specify which factors varied. Screening included the seed used to choose settings in earlier stages.

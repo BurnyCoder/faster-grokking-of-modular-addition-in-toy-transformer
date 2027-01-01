@@ -74,6 +74,15 @@ def write_evidence(rows, summary):
     (REVIEW/"endpoints.md").write_text("\n".join(text)+"\n", encoding="utf8")
 
     status = ["# Progress and remaining experiments", "",
+               "## 1 January 2027 · Independent review", "",
+               "The [January protocol](january-protocol.md) covered the original histories, selective CPU inference "
+               "and publication corrections. See the [checks by run](generated/january.md), "
+               "[review and remaining experiments](reviews/2027-01-01-independent.md) and "
+               "[public reproduction limits](../docs/reproduction.md#reproduce-the-january-2027-audit). "
+               "Omitting a seed can reverse the one-layer step comparison for A. B retained its advantage over "
+               "Muon in updates, while Muon retained the lower training counter at verification. These are "
+               "development results. No confirmation pair, new study training run or GPU timing was added. "
+               "The audit used local CPU resources. No paid compute job or waiting period remains.", "",
               f"## Archived endpoint measurements on {cpu['started'][:10]}", "",
               f"Reconstructed {summary['runs']} screening runs from {summary['evaluations']:,} observations. "
               f"{summary['runs']-summary['failures']} reached the sustained threshold and {summary['failures']} "

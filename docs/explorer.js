@@ -5,6 +5,16 @@
 const $ = id => document.getElementById(id);
 const fmt = value => value == null ? "—" : value.toLocaleString("en-US");
 const percent = (value, n=1) => (value * 100).toFixed(n) + "%";
+// Two decimals can round a miss up to the 95% or 99% threshold.
+// https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/toFixed
+function accuracy(value) {
+  const rounded=percent(value,2);
+  if(value<.99 && rounded==="99.00%" || value<.95 && rounded==="95.00%") {
+    const precise=percent(value,4);
+    return parseFloat(precise)===parseFloat(rounded) ? "<"+rounded : precise;
+  }
+  return rounded;
+}
 const escapeHTML = value => String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const repo = "https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer/blob/main/";
 document.querySelectorAll("[data-file]").forEach(a => a.href = repo + a.dataset.file);
@@ -28,10 +38,10 @@ const setup = r => "lr "+r.lr+" · wd "+r.wd+(r.clip ? " · clip "+r.clip : " ·
 const focus = RUNS.filter(r => r.focus != null).sort((a,b) => a.focus-b.focus || a.seed-b.seed);
 const profile = focus.find(r=>r.diagnostics);
 const seeds = rows => unique(rows.map(r => r.seed)).sort((a,b) => a-b);
-const median = xs => {
+const median = (xs, display=fmt) => {
   if (xs.some(x=>x==null)) return "—";
   const values = [...xs].sort((a,b)=>a-b), mid = Math.floor(values.length/2);
-  return fmt(values.length%2 ? values[mid] : (values[mid-1]+values[mid])/2);
+  return display(values.length%2 ? values[mid] : (values[mid-1]+values[mid])/2);
 };
 const $options = (select, values, preferred) => {
   select.replaceChildren(...values.map(v=>new Option(v,v)));
@@ -63,7 +73,8 @@ function introduction() {
       '<text x="170" y="177" fill="#546477" font-size="15">modulo '+p+'</text>'+
       '<text x="170" y="312" fill="#546477" font-size="13">Held-out pair · seed '+profile.seed+'</text></svg>';
   const med = i => median(focus.filter(r=>r.focus===i).map(r=>r.sustained));
-  $("lead").textContent = "On a "+p+"-position clock, addition wraps around. Across "+seeds(focus).length+" screening seeds, the median start of sustained 99% held-out accuracy was step "+med(0)+" with the AngularMuown variant and "+med(1)+" with Muon. Both used a one-layer transformer. Verification took "+fmt(profile.horizon)+" more steps.";
+  const verified = i => median(focus.filter(r=>r.focus===i).map(r=>r.verifiedWall),v=>v.toFixed(2));
+  $("lead").textContent = "On a "+p+"-position clock, addition wraps around. Across "+seeds(focus).length+" screening seeds, the median start of sustained 99% held-out accuracy was step "+med(0)+" with the AngularMuown variant and "+med(1)+" with Muon. Both used a one-layer transformer. Including "+fmt(profile.horizon)+" more steps to verify accuracy, median recorded training time was "+verified(0)+" s for the variant and "+verified(1)+" s for Muon.";
   $("coverage").textContent = fmt(RUNS.length)+" records   /   "+seeds(RUNS).length+" screening seeds   /   "+RUNS.filter(isMiss).length+" DNF   /   confirmation pending";
 }
 
@@ -163,9 +174,9 @@ function chart() {
       if (step>r.steps) return "";
       const t=r.curves.filter(v=>v[0]<=frame).reduce((a,b)=>Math.abs(a[0]-step)<=Math.abs(b[0]-step)?a:b);
       const value=t[metric];
-      const label=!Number.isFinite(value)?"—":!loss?percent(value,2):
+      const label=!Number.isFinite(value)?"—":!loss?accuracy(value):
         value===0?"0 (off log scale)":value.toExponential(2);
-      return tipDot(colors[i])+escapeHTML(chosenName(r))+" · "+fmt(t[0])+" → "+label;
+      return tipDot(colors[i])+escapeHTML(chosenName(r))+" · "+fmt(t[0])+" → "+escapeHTML(label);
     }).filter(Boolean).join("<br>");
     tip.style.left=Math.max(0,px+tip.offsetWidth+10>w?px-tip.offsetWidth-8:px+8)+"px";
     tip.style.top="35px";
@@ -178,7 +189,7 @@ function chart() {
   const failure=selected.filter(r=>r.failedAt!=null).map(r=>"Numerical failure for "+chosenName(r)+" at step "+fmt(r.failedAt)+". Curves stop before the nonfinite loss. The run remains DNF and its final predictions are invalid. ").join("");
   const zeroes=loss ? selected.filter(r=>r.curves.some(t=>t[0]<=frame && t[metric]===0))
     .map(r=>chosenName(r)+" first recorded zero loss at step "+fmt(r.curves.find(t=>t[metric]===0)[0])+". ").join("") : "";
-  $("chartnote").textContent=failure+(loss ? "Evaluation uses softmax cross-entropy on decision scores cast to float64, even when the training loss differs. The log scale omits nonpositive values. "+zeroes : "")+
+  $("chartnote").textContent=failure+(loss ? "These reference curves use softmax cross-entropy on decision scores cast to float64. They exclude regularization and differ from the StableMax training objective. The log scale omits nonpositive values. "+zeroes : "")+
     "Lines join recorded evaluations. "+(early && limit < maxStep?"Early view ends at step "+fmt(limit)+". Choose Full run to check later drops. ":"Traces stop at the last plottable evaluation. ")+
     "The side panel always reports the full outcome. Hover for values.";
 }
@@ -198,7 +209,7 @@ function update(notice="") {
   }));
   $("examplesNote").textContent="Final recorded outputs on the first "+first.examples.length+" held-out pairs for seed "+first.seed+
       ". A cross marks a wrong prediction. "+(first.task==="s5_power" ? "Indices follow lexicographic order from zero. The first permutation acts first. The original prompt used the opposite convention for the composition symbol. " : "")+
-      "The archived examples use the highest softmax score. Accuracy uses the largest raw decision score over each example in the full held-out set. Ties can differ.";
+      "The archived examples rank by a softmax reference score, even for StableMax. Accuracy uses the largest raw decision score on each held-out example. Ties can differ.";
   $("predictions").innerHTML=table(["Problem","Target",...selected.map((r,i)=>tipDot(colors[i])+escapeHTML(chosenName(r)))],
     first.examples.map(([prompt,truth],j)=>[escapeHTML(prompt),truth,...selected.map(r=>{
       const sample=r.examples[j];
@@ -215,11 +226,12 @@ function records(notice="") {
   rows.sort((a,b)=>key==="id"?a.id.localeCompare(b.id):key==="collapse"?b.collapse-a.collapse:
     (a[key]??Infinity)-(b[key]??Infinity));
   $("status").textContent=notice+rows.length+" of "+available.length+" runs match. "+selected.length+" selected.";
-  $("records").innerHTML=table(["Include · run ID","Train","First","Sustained","Verified","Drops","Final test","Seconds"],rows.map(r=>[
+  $("records").innerHTML=table(["Include · run ID","Train","First","Sustained","Verified","Drops","Final test","Start (s)","Verified (s)"],rows.map(r=>[
     '<label><input type="checkbox" value="'+escapeHTML(r.id)+'" '+(selected.includes(r)?"checked":"")+'>'+
     escapeHTML(nameFor(r)+" / "+setup(r)+" / "+r.loss)+'</label><a href="'+repo+escapeHTML(r.source)+'">'+escapeHTML(r.id)+' ↗</a>',
     fmt(r.train),fmt(r.first),mark(r),isMiss(r)?"—":fmt(r.sustained+r.horizon),fmt(r.collapse),
-    r.failedAt!=null?'<span class="miss">Failed at '+fmt(r.failedAt)+'</span>':percent(r.final,2),r.wall==null?"—":r.wall.toFixed(2)
+    r.failedAt!=null?'<span class="miss">Failed at '+fmt(r.failedAt)+'</span>':escapeHTML(accuracy(r.final)),
+    r.wall==null?"—":r.wall.toFixed(2),r.verifiedWall==null?"—":r.verifiedWall.toFixed(2)
   ]));
   $("records").querySelectorAll("input").forEach(box=>{
     box.closest("tr").dataset.selected=box.checked;

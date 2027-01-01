@@ -25,6 +25,7 @@ from fastgrok.config import HAS_WINDOWS_CL, ExperimentConfig, LossConfig
 from fastgrok.data import DatasetBundle
 from fastgrok.losses import (
     compute_loss, float64_cross_entropy, get_readout_weight, prediction_probabilities, predict_logits,
+    stablemax_cross_entropy,
 )
 from fastgrok.metrics import (
     compute_ce_zero_sum_error,
@@ -138,6 +139,36 @@ def sample_predictions(
     if was_train:
         model.train()
     return rows
+
+
+@torch.no_grad()
+def _split_metrics(
+    model: nn.Module, inputs: torch.Tensor, targets: torch.Tensor, loss_cfg: LossConfig,
+    split: str, chunk_size: int = 2048,
+) -> dict[str, float]:
+    """Keep the original softmax comparison and also report StableMax log loss.
+
+    The probability link changes predictive loss even though it preserves argmax.
+    See https://arxiv.org/pdf/2501.04697#page=5, Eqs. 5–6 and Proposition 1.
+    """
+    correct = 0
+    ce_sum = stablemax_sum = 0.0
+    for i in range(0, len(inputs), chunk_size):
+        batch = slice(i, i + chunk_size)
+        labels = targets[batch]
+        scores = predict_logits(model, inputs[batch], loss_cfg=loss_cfg)
+        require_finite(scores, f"{split} logits")
+        correct += int((scores.argmax(dim=-1) == labels).sum().item())
+        # Weight chunk means by their sizes so a short last chunk has its proper share.
+        ce_sum += float(float64_cross_entropy(scores, labels).item()) * len(labels)
+        if loss_cfg.name == "stablemax":
+            stablemax_sum += float(stablemax_cross_entropy(scores.double(), labels).item()) * len(labels)
+    if not math.isfinite(ce_sum) or not math.isfinite(stablemax_sum):
+        raise FloatingPointError(f"Nonfinite {split} loss during evaluation")
+    metrics = {f"{split}_acc": correct / len(inputs), f"{split}_loss_fp64": ce_sum / len(inputs)}
+    if loss_cfg.name == "stablemax":
+        metrics[f"{split}_stablemax_nll_fp64"] = stablemax_sum / len(inputs)
+    return metrics
 
 
 @torch.no_grad()
@@ -415,37 +446,15 @@ def _train_and_export(
     @torch.no_grad()
     def _evaluate(step: int, wall_s: float, trigger_reason: str = "cadence") -> dict[str, Any]:
         model.eval()
-        tr_corr, tr_loss_sum = 0, 0.0
-        for i in range(0, n_train, 2048):
-            xb = dataset.train_inputs[i : i + 2048]
-            yb = dataset.train_targets[i : i + 2048]
-            lg = predict_logits(model, xb, loss_cfg=cfg.loss)
-            require_finite(lg, "training logits")
-            tr_loss_sum += float(float64_cross_entropy(lg, yb).item()) * len(yb)
-            if not math.isfinite(tr_loss_sum):
-                raise FloatingPointError("Nonfinite training loss during evaluation")
-            tr_corr += int((lg.argmax(dim=-1) == yb).sum().item())
-        te_corr, te_loss_sum = 0, 0.0
-        n_test = len(dataset.test_inputs)
-        for i in range(0, n_test, 2048):
-            xb = dataset.test_inputs[i : i + 2048]
-            yb = dataset.test_targets[i : i + 2048]
-            lg = predict_logits(model, xb, loss_cfg=cfg.loss)
-            require_finite(lg, "test logits")
-            te_loss_sum += float(float64_cross_entropy(lg, yb).item()) * len(yb)
-            if not math.isfinite(te_loss_sum):
-                raise FloatingPointError("Nonfinite test loss during evaluation")
-            te_corr += int((lg.argmax(dim=-1) == yb).sum().item())
+        train = _split_metrics(model, dataset.train_inputs, dataset.train_targets, cfg.loss, "train")
+        test = _split_metrics(model, dataset.test_inputs, dataset.test_targets, cfg.loss, "test")
         model.train()
         rec = {
             "step": step,
             "epoch": examples_seen(step) / n_train,
             "examples_seen": examples_seen(step),
             "train_wall_s": float(wall_s),
-            "train_acc": float(tr_corr) / float(n_train),
-            "test_acc": float(te_corr) / float(n_test),
-            "train_loss_fp64": float(tr_loss_sum) / float(n_train),
-            "test_loss_fp64": float(te_loss_sum) / float(n_test),
+            **train, **test,
             "trigger": trigger_reason,
         }
         _strict_json(rec, "evaluation")

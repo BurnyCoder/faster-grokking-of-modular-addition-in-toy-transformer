@@ -1,5 +1,13 @@
 # What the screening experiments teach us
 
+**Different checks answer different questions.** The
+[January measurements](../generated/january.md) show that a model can
+give the same answer in either operand order, place much of its score
+variation on frequencies associated with addition, and still give the
+wrong answer. A diagnostic of structure cannot replace prediction accuracy.
+Omitting individual seeds can also change the ranking of A relative to
+Muon. Keep the paired observations alongside each summary.
+
 [All experiments and definitions](experiments.md) · [Archive checks](../generated/archive.md) · [Per-configuration outcomes](../generated/configurations.md) · [Proposed runs](../runs.md)
 
 ## Which conclusions survive?

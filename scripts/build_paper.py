@@ -853,6 +853,37 @@ def bibliography(p,d):
     p.y -= 7
 
 
+def independent(p, d):
+    """Report the frozen sample and retrospective sensitivity in the manuscript."""
+    from january_tables import differences, load, summary
+    rows, scores = load()
+    coverage, counts, example, cadence = summary(rows, scores)
+    p.page("Appendix C   Which conclusions survive a recheck?")
+    p.p(coverage + " " + cadence, size=9.4)
+    p.h("C.1   Omitting a matched seed")
+    p.p("Each cell gives the recipe median minus the Muon median. Negative favors the recipe. "
+        "Omitting a seed leaves two observations per arm, whose median is their mean.", size=9.4)
+    p.table(["Table 9", "Recipe", "Quantity", "All", "Omit 101", "Omit 102", "Omit 103"],
+            list(differences(rows)), [86,49,86,65,72,73,73], size=8.3, row_h=14, left=3)
+    p.cap("One layer uses the 30% split and two layers use the 50% split in Table 3. Start and "
+          "verification are cumulative training seconds. The configurations were selected using the "
+          "same seeds. The omissions assess sensitivity conditional on that selection.")
+    p.p("B retains its advantage in updates and training time to onset in every omission. "
+        "Muon retains its lower training time through verification. For A, one-layer updates and "
+        "two-layer time to onset can change direction. These data cannot establish end-to-end speed.", size=9.4)
+    p.h("C.2   Checking the saved models independently")
+    p.p(counts + " We rebuilt the forward pass in double precision with explicit masked attention. "
+        "For addition, after subtracting the mean over inputs from each numeric score, averaging "
+        "scores at fixed modular sum projects onto the diagonal Fourier subspace. The ratio of "
+        "projected to original squared norm checks the spectral calculation independently.", size=9.4)
+    p.p(example + " These checks concern terminal states.", size=9.4)
+    p.cap("See the " + link(f"{REPO}/blob/main/reports/january-protocol.md", "selection protocol") +
+          ", " + link(f"{REPO}/blob/main/reports/generated/january.md", "evidence and individual runs") +
+          " and " + link(f"{REPO}/blob/main/reports/reviews/2027-01-01-independent.md", "independent review") +
+          ". The nearby one-layer Muon control has different decay from the selected baseline. "
+          "Historical StableMax curves use reference softmax loss, distinct from StableMax log loss.")
+
+
 def main():
     """Publish only after a complete, readable PDF has been generated."""
     fonts()
@@ -862,7 +893,7 @@ def main():
     target = OUT / "paper.pdf"
     temp = target.with_suffix(".pdf.tmp")
     paper = Paper(temp, date.strftime("%d %B %Y"))
-    pages = (overview, methods, updates, endpoint, results, controls, examples, inference, bibliography, appendix, verification)
+    pages = (overview, methods, updates, endpoint, results, controls, examples, inference, bibliography, appendix, verification, independent)
     for section in pages:
         section(paper,d)
     paper.rule(paper.y)
@@ -890,7 +921,7 @@ def main():
         f"{len(d.endpoint_data['splits'])} splits and {len(d.endpoint_data['checkpoints'])} saved "
         "checkpoints. See [the checkpoint ledger](generated/endpoints.md) and [paper §8.3](paper.pdf#page=8) for accuracy on inputs whose reversal was also held out and the "
         "[paired comparisons](generated/paired.md) for seed-level uncertainty. "
-        "The [new selective check](reviews/method-fidelity.md) found agreement on final Harmonic decisions. "
+        "The [historical selective check](reviews/method-fidelity.md) addressed final Harmonic decisions. "
         "The [monitoring check](generated/monitoring.md) distinguishes valid observations from logged rows.\n\n"
         "A [post hoc Fourier check](../results/audit/fourier.json) added frequency pairs in order "
         "of decreasing power, testing projected accuracy after each addition with numeric classes "
@@ -898,6 +929,9 @@ def main():
         "The same seeds informed selection and evaluation. Historical monitoring could miss brief "
         "failures and the two-layer model differs from the original Power and Grokfast implementations. "
         "The registered confirmation, causal and systems claims remain unresolved.\n\n"
+        "The [independent CPU review](reviews/2027-01-01-independent.md) reconstructed the histories and "
+        "tested the sensitivity of the addition rankings to each seed. See [the evidence](generated/january.md) "
+        "for agreement on selected final predictions and a high-power, low-accuracy counterexample.\n\n"
         "Read the [paper](paper.pdf), [registered criteria](preregistration.md), "
         "[reconstructed run index](../docs/data/audit.json), [technical review](reviews/technical-audit.md) "
         "and [reproduction guide](../docs/reproduction.md).\n", encoding="utf-8")

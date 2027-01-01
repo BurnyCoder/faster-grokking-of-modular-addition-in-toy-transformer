@@ -1,5 +1,9 @@
 # Stage 2 · Baselines and negative controls
 
+For the [stock-loss repeat](../../reviews/2027-01-01-visuals.md), the same
+seed did not reproduce qualification. Historical StableMax evaluation loss
+is a softmax reference. See the [loss comparison](../../reviews/2027-01-01-methods.md).
+
 The [one-layer pilot](../stage1/experiment.md) left open whether simpler methods could do as well. This stage screened optimizers and losses on the same modular addition task and seed, with separate budgets for the random-label control and some GO-MUON settings. Read the [raw records](../../../results/stage2/), [per-setting budgets](../../generated/configurations.md) and [lessons](learnings.md) alongside the table. Comparisons across budgets are conditional on follow-up length.
 
 * **S2-01.** The [dataset builder](../../../src/fastgrok/data.py) samples independent uniform labels **with replacement**. A network that fits these training examples has no arithmetic rule to transfer. Held-out performance close to chance weakens the case for a simple answer leak. It cannot certify all code paths or measure contamination from repeated model selection.

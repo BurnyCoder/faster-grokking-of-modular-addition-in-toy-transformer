@@ -7,7 +7,7 @@ Global context:
       - Explicit DNF separation (`dnf_tr` vs `dnf_te`), post-crossing min accuracy,
         count of evaluations below 95% after crossing 99%, and capped time per run.
         Computing a restricted mean requires aggregation across runs.
-      - Fourier diagnostics (Janati et al., 2026, arXiv:2608.07436 §5/App. L;
+      - Fourier diagnostics (Janati et al., 2026, https://arxiv.org/pdf/2608.07436v2 §5/App. K;
         Wang, 2026, arXiv:2607.20512 §4): task-aligned `(k, k)` addition-family non-constant
         power share, adaptive `K_95`, multi-prefix restricted/excluded loss (`K in {5, 10, 20}`),
         and explicitly disambiguated IPR concentration (`sum q_i^2`) vs. effective mode count
@@ -113,7 +113,13 @@ def compute_stability_metrics(
     # New runs have an independent training monitor. Historical runs must use
     # only the observed joint evaluations, with no interpolation between them.
     if first_train_99_step is not None:
-        if not 0 <= first_train_99_step <= max_step or (t_train_99 is not None and first_train_99_step > t_train_99):
+        # An earlier off-grid crossing is possible. An on-grid crossing must
+        # agree with the recorded full-split accuracy at that very update.
+        if (
+            not 0 <= first_train_99_step <= max_step
+            or (t_train_99 is not None and first_train_99_step > t_train_99)
+            or (first_train_99_step in steps and first_train_99_step != t_train_99)
+        ):
             raise ValueError("Training monitor crossing conflicts with the evaluation history")
         t_train_99 = first_train_99_step
     t_first_95 = next((s for s, a in zip(steps, te_accs) if a >= 0.95 and s <= search_budget), None)

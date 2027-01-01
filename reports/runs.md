@@ -1,5 +1,10 @@
 # Run matrix and replication handoff
 
+The [January checks](generated/january.md) re-evaluate a fixed subset of saved
+weights and reconstruct the histories of all retained training runs. Count
+these checks separately from the training matrix. For the next campaign see
+the [conditions for retraining](reviews/2027-01-01-independent.md#handoff-for-retraining).
+
 The [archive checks](generated/archive.md) give the recorded run and evaluation counts, missing attempts, seed coverage and resource measurements. The [full setting matrix](generated/configurations.md) links each seed to its JSON, including failures. See the [experiment index](experiments/experiments.md) for visualizations and selected checkpoints, the [Hub mapping](generated/hub.json) for revisions and the [audit data](../docs/data/audit.json) for reconstructed endpoints. The [original planning snapshot](https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer/blob/6e787db2fc44dc035f4628dce78a4bab738daaf8/reports/runs.md) retains historical runtime and memory estimates. Those estimates are superseded by recorded counters where available.
 
 ## Recorded screening
