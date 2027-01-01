@@ -52,8 +52,10 @@ def inputs(task):
     elif task["name"] == "mod_div_power":
         # Fermat's little theorem for the registered prime.
         y = a * torch.tensor([pow(j, p - 2, p) for j in b.tolist()]) % p
-    else:
+    elif task["name"] in ("mod_add_nanda", "mod_add_power"):
         y = (a + b) % p
+    else:
+        raise ValueError(f"Unregistered task: {task['name']}")
     order = torch.randperm(len(a), generator=torch.Generator().manual_seed(task["split_seed"]))
     cut = int(len(a) * task["train_fraction"])
     return torch.stack(tokens, 1), y, order[:cut], order[cut:]
@@ -90,7 +92,7 @@ def forward(w, x, cfg):
         h = h + affine(torch.nn.functional.gelu(z) if power else z.relu(), key + "mlp_out")
     if cfg["loss"]["name"] == "harmonic":
         distance = (h[:, None, -1] - w["unembed.weight"]).norm(dim=-1)
-        return -cfg["loss"]["harmonic_exponent"] * distance.log()
+        return -cfg["loss"]["harmonic_exponent"] * distance.clamp_min(1e-8).log()
     return affine(norm(h[:, -1], "ln_f"), "head") if power else affine(h[:, -1], "unembed")
 
 

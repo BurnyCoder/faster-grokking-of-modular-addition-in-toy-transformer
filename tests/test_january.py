@@ -3,7 +3,8 @@ import json
 import re
 from pathlib import Path
 
-from scripts.january import window
+import pytest
+from scripts.january import contrast, window
 from scripts.january_scores import inputs, ROOT, OUT
 
 
@@ -14,6 +15,11 @@ def test_closed_window_and_budget():
     assert window(history, .99, 39, 20) == (10, None, None)
     assert window(history[:-1], .99, 40, 20) == (10, None, None)
     assert window(history, .99, 9, 20) == (None, None, None)
+
+
+def test_missing_seconds_cannot_be_filled_with_a_step_budget():
+    with pytest.raises(ValueError, match="complete measurements"):
+        contrast([dict(seed=101, budget=10000, through=None)], [], "through")
 
 
 def test_bracketing_evaluation_isnt_inside_the_window():

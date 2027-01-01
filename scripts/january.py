@@ -115,11 +115,12 @@ def matched(rows, ids):
 
 
 def contrast(candidate, baseline, field):
-    """Deletion sensitivity of the displayed difference of medians. No inferential test."""
+    """Deletion sensitivity of complete triplets only. Never convert DNF into seconds."""
+    if any(r[field] is None for group in (candidate, baseline) for r in group):
+        raise ValueError("This sensitivity table requires complete measurements")
     def diff(omit):
         def middle(group):
-            return median(r[field] if r[field] is not None else r["budget"] + 1
-                          for r in group if r["seed"] != omit)
+            return median(r[field] for r in group if r["seed"] != omit)
         return middle(candidate) - middle(baseline)
     return [diff(s) for s in (None, 101, 102, 103)]
 
