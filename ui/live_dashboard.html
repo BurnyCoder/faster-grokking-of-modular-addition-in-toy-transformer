@@ -68,14 +68,15 @@
       <p id="historyNote">Lines join received evaluations. A live stream may omit some steps.</p>
     </section>
     <section>
-      <div class="row"><h2>Evaluation cross-entropy</h2><small><span class="train">● Training</span> &nbsp; <span class="held">● Held out</span></small></div>
+      <div class="row"><h2>Softmax reference loss</h2><small><span class="train">● Training</span> &nbsp; <span class="held">● Held out</span></small></div>
       <div id="lossPlot"></div>
-      <p>Softmax cross-entropy on scores cast to float64. This can differ from the training objective. The log scale excludes zeros.</p>
+      <p>Softmax cross-entropy on scores cast to float64. This excludes regularization and differs from the StableMax training objective. The log scale excludes zeros.</p>
+      <p id="stablemaxNote" hidden></p>
     </section>
     <section>
       <h2>Held-out examples</h2>
       <div class="scroll"><table><thead><tr><th>Problem</th><th>Target</th><th>Prediction</th><th>Top score</th><th>Outcome</th></tr></thead><tbody id="sampleBody"></tbody></table></div>
-      <p>Targets are shown for comparison. Top scores are model probabilities, rounded for display. They can differ from observed accuracy.</p>
+      <p id="scoreNote">Targets are shown for comparison. Live scores use the model’s probability rule, including StableMax when applicable. Scores are rounded and can differ from observed accuracy.</p>
     </section>
     <section>
       <h2>Token embedding spectrum</h2>
@@ -102,6 +103,15 @@ const replay=new URLSearchParams(location.search).has("replay");
 const format=v=>v==null?"—":v.toLocaleString("en-US");
 // Avoid reporting a rounded value as a perfect score or a true zero.
 const percent=v=>v==null?"—":v>0&&v<.00005?"<0.01%":v<1&&v>=.99995?">99.99%":(v*100).toFixed(2)+"%";
+// Keep a near miss visibly below the registered threshold on the live display.
+function accuracy(value) {
+  const rounded=percent(value);
+  if(value<.99 && rounded==="99.00%" || value<.95 && rounded==="95.00%") {
+    const precise=(value*100).toFixed(4);
+    return Number(precise)===parseFloat(rounded) ? "<"+rounded : precise+"%";
+  }
+  return rounded;
+}
 const color=["#54e1b5","#80baff"];
 let rows=[], current=null;
 
@@ -163,18 +173,25 @@ function samples(data) {
     });
   }
 }
-function update(run,method,hardware,wall,examples) {
+function update(run,method,hardware,wall,examples,metrics={}) {
   const [step,test,train]=rows.at(-1);
   $("run").textContent=run; $("method").textContent=method;
-  $("kStep").textContent=format(step); $("kTrainAcc").textContent=percent(train);
-  $("kTestAcc").textContent=percent(test); $("kWall").textContent=wall==null?"—":wall.toFixed(2)+" s";
+  $("kStep").textContent=format(step); $("kTrainAcc").textContent=accuracy(train);
+  $("kTestAcc").textContent=accuracy(test); $("kWall").textContent=wall==null?"—":wall.toFixed(2)+" s";
+  const trainNll=metrics.train_stablemax_nll_fp64, testNll=metrics.test_stablemax_nll_fp64;
+  const hasNll=Number.isFinite(trainNll) && Number.isFinite(testNll);
+  $("stablemaxNote").hidden=!hasNll;
+  $("stablemaxNote").textContent=hasNll?"StableMax negative log likelihood at step "+format(step)+
+    " · training "+trainNll.toExponential(3)+" · held out "+testNll.toExponential(3):"";
   $("hw").textContent=hardware ? "Process RAM "+hardware.proc_ram_gb.toFixed(2)+" GiB · VRAM "+hardware.gpu_vram_alloc_mb.toFixed(0)+" MiB · Peak "+hardware.gpu_vram_peak_mb.toFixed(0)+" MiB":"";
   plot("accPlot"); plot("lossPlot",true); samples(examples);
 }
 function diagnostic(mech,spectrum) {
   $("kCos").textContent=mech?.nlm_grad_weight_cos?.toFixed(4)??"—";
-  $("mechNote").textContent=mech?"Diagnostic step "+format(mech.step)+". Cosine compares gradients and weights. "+
-    (spectrum?.length?"Bars show the norm across embedding dimensions for each nonzero Fourier frequency of the numerical token rows.":"No embedding spectrum was sent for this step."):"No diagnostic received yet.";
+  const geometry=mech?.nlm_grad_weight_cos==null?"No gradient cosine available. ":
+    "Signed cosine compares gradients and weights"+(mech.geometry_weights_step==null?"":" after step "+format(mech.geometry_weights_step))+". ";
+  $("mechNote").textContent=mech?geometry+"Diagnostic step "+format(mech.step)+". "+
+    (spectrum?.length?"Bars show the norm across embedding dimensions for each positive Fourier frequency of the numerical token rows.":"No embedding spectrum was sent for this step."):"No diagnostic received yet.";
   if(spectrum?.length)plot("specPlot",false,spectrum);
   else $("specPlot").textContent="No spectrum available.";
 }
@@ -184,6 +201,7 @@ if(replay) {
   $("mode").href="?"; $("mode").textContent="Return to live view";
   $("status").textContent="Archive replay · final state";
   $("historyNote").textContent="Complete recorded history. Training time and memory are historical values.";
+  $("scoreNote").textContent="Archived examples use softmax reference scores on float64-cast decision scores. These rounded values can differ from observed accuracy.";
   $("query").hidden=true;
   const data=document.createElement("script"); data.src="../docs/archive.js";
   data.onload=()=>{
@@ -195,7 +213,7 @@ if(replay) {
     rows=r.curves;
     update(r.id,"One-layer addition · "+r.name+" · training fraction "+percent(r.fraction)+" · seed "+r.seed,d.hardware,d.wall,
       r.examples.slice(0,6).map((s,i)=>[...s,d.scores[i]]));
-    diagnostic(d.mech,d.spectrum);
+    diagnostic({...d.mech,geometry_weights_step:d.geometryStep},d.spectrum);
   };
   data.onerror=()=>{$("status").textContent="Archive missing. Regenerate publication data."};
   document.head.append(data);
@@ -223,7 +241,7 @@ if(replay) {
       rows=rows.filter(t=>t[0]<m.step);
       rows.push([m.step,m.test_acc,m.train_acc,m.test_loss_fp64,m.train_loss_fp64]);
       update(current,ev.method,ev.hardware,m.train_wall_s,(ev.samples||[]).map(s=>
-        [s.prompt.split(" = ")[0],s.ground_truth,s.prediction,s.top3?.[0]?.prob]));
+        [s.prompt.split(" = ")[0],s.ground_truth,s.prediction,s.top3?.[0]?.prob]),m);
     } else if(ev.type==="mech" && current===ev.run_id) diagnostic(ev.mech,ev.embed_spectrum);
   };
 }

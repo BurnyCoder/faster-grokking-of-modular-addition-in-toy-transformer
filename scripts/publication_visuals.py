@@ -80,11 +80,13 @@ def compact(row, raw):
     assert row["search"] == tr["search_budget"] and row["horizon"] == tr["stability_horizon"]
     if row["final"] is not None:
         assert math.isclose(row["final"], raw["eval_history"][-1]["test_acc"], abs_tol=1e-6)
+    verified_wall = None
     if row["sustained"] is not None:
         assert row["sustained"] <= row["search"]
         # The explorer shows a verification step. Require an actual observation there.
         end = row["sustained"] + row["horizon"]
-        assert any(e["step"] == end for e in raw["eval_history"]), row["id"]
+        verified_wall = next(e["train_wall_s"] for e in raw["eval_history"] if e["step"] == end)
+        assert verified_wall >= row["wall"], row["id"]
     # Keep the independent audit's group fingerprint across all publications.
     # Argmax still returns an integer when logits contain NaN. Retain the raw
     # run and its DNF but end all curves before the first nonfinite evaluation.
@@ -98,7 +100,7 @@ def compact(row, raw):
     assert row["numerical_failure_step"] == failed_at, row["id"]
     if failed_at is not None:
         assert row["sustained"] is None
-    return dict(row, name=display_name(cfg), failedAt=failed_at,
+    return dict(row, name=display_name(cfg), failedAt=failed_at, verifiedWall=verified_wall,
                 final=None if failed_at is not None else row["final"],
                 lr=opt["lr"], wd=opt["weight_decay"], clip=opt["row_clip_max_norm"],
                 split=task["split_seed"], loss=cfg["loss"]["name"], model=cfg["model"],
@@ -140,8 +142,13 @@ def build_archive():
     replay = focus[0][0]
     raw = json.loads((ROOT / replay["source"]).read_bytes())
     assert raw["mech_history"][-1]["step"] == replay["steps"], "Replay needs separate diagnostic labels"
+    # In the archived trainer's non-graph path, the raw gradient and weights
+    # precede comp_opt.step(). The spectrum uses the updated weights.
+    # https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer/blob/6e787db2fc44dc035f4628dce78a4bab738daaf8/src/fastgrok/trainer.py#L464-L475
+    assert raw["effective_execution_mode"] == "gpu_resident"
     replay["diagnostics"] = dict(
         wall=raw["total_train_wall_s"], hardware=raw["hardware"],
+        geometryStep=replay["steps"] - 1,
         mech=raw["mech_history"][-1], spectrum=raw["final_fourier"]["embed_spectrum"],
         scores=[x["top3"][0]["prob"] for x in raw["sample_predictions"]],
     )
@@ -169,6 +176,11 @@ def screenshots(n_runs):
         page.goto((DOCS / "index.html").as_uri())
         page.wait_for_selector("#chart polyline")
         assert page.evaluate("RUNS.length") == n_runs
+        # A near miss must not be rounded up into a qualifying accuracy.
+        assert page.evaluate("accuracy(.9899803)") == "98.9980%"
+        assert page.evaluate("accuracy(.94998)") == "94.9980%"
+        assert page.evaluate("accuracy(.99)") == "99.00%"
+        assert page.evaluate('document.getElementById("lead").textContent.includes(profile.verifiedWall.toFixed(2))')
         page.screenshot(path=ART / "explorer.png")
         # A nonfinite run is a recorded failure, never an apparent chance-level plateau.
         page.select_option("#outcome", "invalid")
@@ -219,6 +231,7 @@ def screenshots(n_runs):
         page.wait_for_selector("#sampleBody tr")
         assert page.locator("#accPlot polyline").count() == 2
         assert page.locator("#sampleBody").inner_text().count(">99.99%") > 0
+        assert page.evaluate('format(RUNS.find(r=>r.diagnostics).diagnostics.geometryStep)') in page.locator("#mechNote").inner_text()
         page.screenshot(path=ART / "dashboard.png", full_page=True)
         # Exercise the live event handler offline without starting training or inference.
         page.add_init_script("window.EventSource = class { constructor() { window.streamFixture = this; } }")
@@ -229,11 +242,17 @@ def screenshots(n_runs):
                      metrics=dict(step=0, test_acc=.1, train_acc=.2, test_loss_fp64=2, train_loss_fp64=1))
         send(event)
         assert page.locator("#accPlot circle").count() == 2
+        send(dict(event, metrics=dict(event["metrics"], test_acc=.9899803, train_acc=.94998,
+                                      train_stablemax_nll_fp64=.8, test_stablemax_nll_fp64=1.2)))
+        assert page.locator("#kTestAcc").inner_text() == "98.9980%"
+        assert page.locator("#kTrainAcc").inner_text() == "94.9980%"
+        assert "1.200e+0" in page.locator("#stablemaxNote").inner_text()
         send(dict(type="numerical_failure", run_id="fixture", step=3, reason="Nonfinite training loss"))
         assert "Nonfinite training loss" in page.locator("#failure").inner_text()
         assert page.locator("#kStep").inner_text() == "0"
         send(dict(event, run_id="next"))
         assert page.locator("#failure").is_hidden()
+        assert page.locator("#stablemaxNote").is_hidden()
         browser.close()
         assert not errors, errors
 
