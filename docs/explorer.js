@@ -9,8 +9,11 @@ const percent = (value, n=1) => (value * 100).toFixed(n) + "%";
 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/toFixed
 function accuracy(value) {
   const rounded=percent(value,2);
-  return (value<.99 && rounded==="99.00%" || value<.95 && rounded==="95.00%")
-    ? percent(value,4) : rounded;
+  if(value<.99 && rounded==="99.00%" || value<.95 && rounded==="95.00%") {
+    const precise=percent(value,4);
+    return parseFloat(precise)===parseFloat(rounded) ? "<"+rounded : precise;
+  }
+  return rounded;
 }
 const escapeHTML = value => String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const repo = "https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer/blob/main/";
@@ -173,7 +176,7 @@ function chart() {
       const value=t[metric];
       const label=!Number.isFinite(value)?"—":!loss?accuracy(value):
         value===0?"0 (off log scale)":value.toExponential(2);
-      return tipDot(colors[i])+escapeHTML(chosenName(r))+" · "+fmt(t[0])+" → "+label;
+      return tipDot(colors[i])+escapeHTML(chosenName(r))+" · "+fmt(t[0])+" → "+escapeHTML(label);
     }).filter(Boolean).join("<br>");
     tip.style.left=Math.max(0,px+tip.offsetWidth+10>w?px-tip.offsetWidth-8:px+8)+"px";
     tip.style.top="35px";
@@ -227,7 +230,7 @@ function records(notice="") {
     '<label><input type="checkbox" value="'+escapeHTML(r.id)+'" '+(selected.includes(r)?"checked":"")+'>'+
     escapeHTML(nameFor(r)+" / "+setup(r)+" / "+r.loss)+'</label><a href="'+repo+escapeHTML(r.source)+'">'+escapeHTML(r.id)+' ↗</a>',
     fmt(r.train),fmt(r.first),mark(r),isMiss(r)?"—":fmt(r.sustained+r.horizon),fmt(r.collapse),
-    r.failedAt!=null?'<span class="miss">Failed at '+fmt(r.failedAt)+'</span>':accuracy(r.final),
+    r.failedAt!=null?'<span class="miss">Failed at '+fmt(r.failedAt)+'</span>':escapeHTML(accuracy(r.final)),
     r.wall==null?"—":r.wall.toFixed(2),r.verifiedWall==null?"—":r.verifiedWall.toFixed(2)
   ]));
   $("records").querySelectorAll("input").forEach(box=>{

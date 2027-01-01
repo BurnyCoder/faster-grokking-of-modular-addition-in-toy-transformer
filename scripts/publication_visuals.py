@@ -180,7 +180,11 @@ def screenshots(n_runs):
         assert page.evaluate("accuracy(.9899803)") == "98.9980%"
         assert page.evaluate("accuracy(.94998)") == "94.9980%"
         assert page.evaluate("accuracy(.99)") == "99.00%"
-        assert page.evaluate('document.getElementById("lead").textContent.includes(profile.verifiedWall.toFixed(2))')
+        # Compare with the middle verification counter, independent of seed order.
+        assert page.evaluate("""() => {
+            const counters = RUNS.filter(r=>r.focus===0).map(r=>r.verifiedWall).sort((a,b)=>a-b);
+            return $("lead").textContent.includes(counters[1].toFixed(2));
+        }""")
         page.screenshot(path=ART / "explorer.png")
         # A nonfinite run is a recorded failure, never an apparent chance-level plateau.
         page.select_option("#outcome", "invalid")
