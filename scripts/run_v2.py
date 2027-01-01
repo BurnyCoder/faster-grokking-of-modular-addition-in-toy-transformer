@@ -294,13 +294,17 @@ def build_v2_s4r_power(dashboard_url: str | None = None, v2_root: Path = DEFAULT
          OptimizerConfig(name="muon", lr=0.03, aux_lr=1e-3, weight_decay=0.10, aux_weight_decay=0.5, momentum=0.95, polar_method="polar_express", polar_steps=5)),
         ("base_muon_pe5_lr006_wd010", "Base: Muon (PE5, lr=0.06, wd=0.10)",
          OptimizerConfig(name="muon", lr=0.06, aux_lr=1e-3, weight_decay=0.10, aux_weight_decay=0.5, momentum=0.95, polar_method="polar_express", polar_steps=5)),
+        ("base_cmuon_pe5_lr003_wd010", "CandB-Pool: C-Muon (PE5, lr=0.03, wd=0.10, active_frac)",
+         OptimizerConfig(name="c_muon", lr=0.03, aux_lr=1e-3, weight_decay=0.10, aux_weight_decay=0.5, momentum=0.95, polar_method="polar_express", polar_steps=5)),
+        ("base_soap_lr3e3_wd10", "Base: SOAP (lr=3e-3, aux_lr=3e-3, wd=1.0)",
+         OptimizerConfig(name="soap", lr=3e-3, aux_lr=3e-3, weight_decay=1.0, aux_weight_decay=1.0)),
         ("base_lion_clip175", "Base: Lion + RowClip(1.75) (lr=1e-3, wd=0.0)",
          OptimizerConfig(name="lion", lr=1e-3, weight_decay=0.0, beta1=0.9, beta2=0.97, row_clip_max_norm=1.75)),
         ("base_adamw_lr1e3_wd10", "Base: AdamW (lr=1e-3, wd=1.0)",
          OptimizerConfig(name="adamw", lr=1e-3, weight_decay=1.0)),
     ]
     cfgs = []
-    # Regime 1: Power 2L (grokfast) 50% BS=512 (8 configs x 3 seeds = 24 runs)
+    # Regime 1: Power 2L (grokfast) 50% BS=512 (10 configs x 3 seeds = 30 runs)
     for seed in (101, 102, 103):
         for slug, label, opt in specs:
             cfgs.append(
@@ -314,7 +318,10 @@ def build_v2_s4r_power(dashboard_url: str | None = None, v2_root: Path = DEFAULT
                 )
             )
     # Regime 2: Power 2L (grokfast) 30% BS=512 (top 6 configs x 3 seeds = 18 runs)
-    top6 = [s for s in specs if s[0] not in ("candA_gomuon_pe5_noclip", "base_muon_pe5_lr006_wd010")]
+    top6 = [
+        s for s in specs
+        if s[0] in ("candA_gomuon_pe5_clip175", "candB_angmuown_noclip", "candB_angmuown_clip175", "base_muon_pe5_lr003_wd010", "base_lion_clip175", "base_adamw_lr1e3_wd10")
+    ]
     for seed in (101, 102, 103):
         for slug, label, opt in top6:
             cfgs.append(
