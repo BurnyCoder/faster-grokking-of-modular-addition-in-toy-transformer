@@ -29,7 +29,13 @@ import torch.nn.functional as F
 
 from fastgrok.config import LossConfig, ModelConfig, OptimizerConfig
 from fastgrok.data import DatasetBundle
-from fastgrok.losses import accurate_cross_entropy, float64_cross_entropy, predict_logits
+from fastgrok.losses import (
+    accurate_cross_entropy,
+    float64_cross_entropy,
+    predict_logits,
+    stablemax_cross_entropy,
+    stock_cross_entropy,
+)
 
 
 def require_finite(values: torch.Tensor, label: str) -> None:
@@ -79,8 +85,14 @@ def compute_stability_metrics(
             "t_first_99": None,
             "t_sustained_95": None,
             "t_sustained_99": None,
+            "t_verified_95": None,
+            "t_verified_99": None,
             "w_sustained_95": None,
             "w_sustained_99": None,
+            "w_verified_95": None,
+            "w_verified_99": None,
+            "end_to_end_w_sustained_99": None,
+            "end_to_end_w_verified_99": None,
             "w_first_99": None,
             "delay_99": None,
             "post_cross_min_test_acc": None,
@@ -88,6 +100,7 @@ def compute_stability_metrics(
             "collapsed": False,
             "dnf_tr": True,
             "dnf_te": False,
+            "outcome_category": "never_memorized",
             "collapse_episodes_after_99": 0,
             "horizon_min_test_acc": None,
             "horizon_collapse_count": 0,
@@ -101,6 +114,10 @@ def compute_stability_metrics(
     tr_accs = [float(r["train_acc"]) for r in eval_history]
     te_accs = [float(r["test_acc"]) for r in eval_history]
     walls = [float(r["train_wall_s"]) for r in eval_history]
+    e2e_walls: list[Optional[float]] = [
+        float(r["end_to_end_wall_s"]) if r.get("end_to_end_wall_s") is not None else None
+        for r in eval_history
+    ]
     if steps[0] < 0 or any(b <= a for a, b in zip(steps, steps[1:])):
         raise ValueError("Evaluation steps must be nonnegative and strictly increasing")
     if any(not 0 <= a <= 1 for a in tr_accs + te_accs):
@@ -126,8 +143,10 @@ def compute_stability_metrics(
     t_first_99 = next((s for s, a in zip(steps, te_accs) if a >= 0.99 and s <= search_budget), None)
     w_first_99 = next((w for s, a, w in zip(steps, te_accs, walls) if a >= 0.99 and s <= search_budget), None)
 
-    def _find_sustained(thresh: float) -> tuple[Optional[int], Optional[float]]:
-        for idx, (s, a, w) in enumerate(zip(steps, te_accs, walls)):
+    def _find_sustained(
+        thresh: float,
+    ) -> tuple[Optional[int], Optional[float], Optional[int], Optional[float], Optional[float], Optional[float]]:
+        for idx, (s, a, w, e2e) in enumerate(zip(steps, te_accs, walls, e2e_walls)):
             if s > search_budget:
                 break
             if a < thresh:
@@ -137,18 +156,28 @@ def compute_stability_metrics(
                 # Run did not execute the full mandatory post-crossing horizon.
                 continue
             ok = True
+            ver_step: Optional[int] = None
+            ver_wall: Optional[float] = None
+            ver_e2e: Optional[float] = None
             for j in range(idx, len(steps)):
-                if steps[j] > req_end:
+                if steps[j] >= req_end and ver_step is None:
+                    # First evaluation at or after the verification deadline.
+                    if steps[j] == req_end and te_accs[j] < thresh:
+                        ok = False
+                        break
+                    ver_step = steps[j]
+                    ver_wall = walls[j]
+                    ver_e2e = e2e_walls[j]
                     break
                 if te_accs[j] < thresh:
                     ok = False
                     break
-            if ok:
-                return s, w
-        return None, None
+            if ok and ver_step is not None:
+                return s, w, ver_step, ver_wall, e2e, ver_e2e
+        return None, None, None, None, None, None
 
-    t_sust_95, w_sust_95 = _find_sustained(0.95)
-    t_sust_99, w_sust_99 = _find_sustained(0.99)
+    t_sust_95, w_sust_95, t_ver_95, w_ver_95, _, _ = _find_sustained(0.95)
+    t_sust_99, w_sust_99, t_ver_99, w_ver_99, e2e_sust_99, e2e_ver_99 = _find_sustained(0.99)
 
     # Track both full-run and matched-horizon [t_first_99, t_first_99 + H_min] collapse stats (Review #2 M6),
     # plus discrete collapse episodes (contiguous <95% intervals separated by >=95% recovery, Review #4 M6).
@@ -177,6 +206,16 @@ def compute_stability_metrics(
     dnf_tr = t_train_99 is None
     dnf_te = (not dnf_tr) and (t_sust_99 is None)
     delay_99 = (t_sust_99 - t_train_99) if (t_sust_99 is not None and t_train_99 is not None) else None
+    if dnf_tr:
+        outcome_category = "never_memorized"
+    elif t_sust_99 is not None:
+        outcome_category = "qualified_after_collapse" if collapse_count > 0 else "qualified_no_collapse"
+    elif t_first_99 is None:
+        outcome_category = "memorized_never_crossed"
+    elif collapse_count > 0:
+        outcome_category = "crossed_collapsed_dnf"
+    else:
+        outcome_category = "crossed_unstable_dnf"
 
     return {
         "t_train_99": t_train_99,
@@ -184,8 +223,14 @@ def compute_stability_metrics(
         "t_first_99": t_first_99,
         "t_sustained_95": t_sust_95,
         "t_sustained_99": t_sust_99,
+        "t_verified_95": t_ver_95,
+        "t_verified_99": t_ver_99,
         "w_sustained_95": w_sust_95,
         "w_sustained_99": w_sust_99,
+        "w_verified_95": w_ver_95,
+        "w_verified_99": w_ver_99,
+        "end_to_end_w_sustained_99": e2e_sust_99,
+        "end_to_end_w_verified_99": e2e_ver_99,
         "w_first_99": w_first_99,
         "delay_99": delay_99,
         "post_cross_min_test_acc": post_min,
@@ -196,6 +241,7 @@ def compute_stability_metrics(
         "collapsed": collapse_count > 0,
         "dnf_tr": dnf_tr,
         "dnf_te": dnf_te,
+        "outcome_category": outcome_category,
         "rmst_99": float(t_sust_99 if t_sust_99 is not None else search_budget),
         "rmst_95": float(t_sust_95 if t_sust_95 is not None else search_budget),
         "final_train_acc": tr_accs[-1],
@@ -388,7 +434,126 @@ def compute_fourier_diagnostics(
         "embed_n_eff": float(emb_neff),
         "embed_top5_energy": float(top5_emb_energy),
         "embed_spectrum": [float(x) for x in emb_freq_norms.tolist()],
+        "top_frequencies": [int(x) + 1 for x in order[: min(20, half)].tolist()],
     }
+
+
+@torch.no_grad()
+def compute_causal_fourier_interventions(
+    model: nn.Module,
+    dataset: DatasetBundle,
+    fixed_freqs: list[int],
+    *,
+    loss_cfg: Optional[LossConfig] = None,
+    n_random_controls: int = 20,
+    rng_seed: int = 20270101,
+) -> dict[str, Any]:
+    """Fixed-frequency causal Fourier intervention on held-out pairs vs random-mode removals.
+
+    Local explanation:
+        Given a fixed list of conjugate frequencies `fixed_freqs` (identified from the final
+        converged model, per Nanda et al. 2023 §5.1 rather than re-ranked per checkpoint),
+        evaluates held-out accuracy and float64 loss when:
+          (1) restricting logits strictly to DC + `fixed_freqs` (`restricted`),
+          (2) ablating ONLY `fixed_freqs` (`excluded`), and
+          (3) ablating `len(fixed_freqs)` randomly chosen non-overlapping conjugate modes
+              from the remaining `(k, ±k)` family (`random_excluded_mean/std`, averaged over
+              `n_random_controls` draws) so causal specificity is separated from generic damage.
+    Global context:
+        Directly addresses H4 feedback in `reports/reviews/2027-01-01-independent.md` and
+        `2027-01-01-methods.md` (Harmonic n=1 high diagonal power vs 25.1% accuracy).
+    """
+    if dataset.task_name not in ("mod_add_nanda", "mod_sub_nanda", "mod_add_power", "random_label_nanda"):
+        return {"applicable": False}
+    p = dataset.modulus
+    if p < 3 or p % 2 == 0:
+        return {"applicable": False}
+    half = (p - 1) // 2
+    valid_freqs = sorted({int(f) for f in fixed_freqs if 1 <= int(f) <= half})
+    if not valid_freqs:
+        return {"applicable": False, "reason": "No valid frequencies supplied"}
+
+    was_training = model.training
+    model.eval()
+    try:
+        chunks = []
+        for i in range(0, len(dataset.all_inputs), 2048):
+            out = predict_logits(model, dataset.all_inputs[i : i + 2048], loss_cfg=loss_cfg)
+            chunks.append(out.to(torch.float64))
+        logits_full = torch.cat(chunks, dim=0)
+        require_finite(logits_full, "causal Fourier intervention logits")
+        logits_grid = logits_full.view(p, p, -1)
+        fft2 = torch.fft.fft2(logits_grid, dim=(0, 1))
+
+        is_sub = dataset.task_name == "mod_sub_nanda"
+        test_mask = ~dataset.train_mask
+        targets_test = dataset.all_targets[test_mask]
+        no_rev_mask = dataset.test_no_rev_mask
+
+        def _eval_mask(freq_mask: torch.Tensor) -> dict[str, float]:
+            recon = torch.fft.ifft2(fft2 * freq_mask.unsqueeze(-1), dim=(0, 1)).real.reshape(p * p, -1)
+            test_logits = recon[test_mask]
+            preds = test_logits.argmax(dim=-1)
+            correct = preds == targets_test
+            res = {
+                "test_acc": float(correct.double().mean().item()),
+                "test_loss_fp64": float(float64_cross_entropy(test_logits, targets_test).item()),
+            }
+            if no_rev_mask is not None and int(no_rev_mask.sum().item()) > 0:
+                res["test_acc_no_rev"] = float(correct[no_rev_mask].double().mean().item())
+            return res
+
+        def _set_pairs(mask: torch.Tensor, freqs: list[int], val: bool) -> None:
+            for fk in freqs:
+                b1 = (p - fk) if is_sub else fk
+                b2 = fk if is_sub else (p - fk)
+                mask[fk, b1] = val
+                mask[p - fk, b2] = val
+
+        full_mask = torch.ones((p, p), dtype=torch.bool, device=fft2.device)
+        baseline_eval = _eval_mask(full_mask)
+
+        keep_mask = torch.zeros((p, p), dtype=torch.bool, device=fft2.device)
+        keep_mask[0, 0] = True
+        _set_pairs(keep_mask, valid_freqs, True)
+        restricted_eval = _eval_mask(keep_mask)
+
+        excl_mask = torch.ones((p, p), dtype=torch.bool, device=fft2.device)
+        _set_pairs(excl_mask, valid_freqs, False)
+        excluded_eval = _eval_mask(excl_mask)
+
+        # Matched random-mode ablation control using non-target conjugate pairs.
+        other_freqs = [f for f in range(1, half + 1) if f not in set(valid_freqs)]
+        rng = np.random.default_rng(rng_seed)
+        k_ctrl = min(len(valid_freqs), len(other_freqs))
+        rand_accs: list[float] = []
+        rand_losses: list[float] = []
+        if k_ctrl > 0:
+            for _ in range(n_random_controls):
+                chosen = rng.choice(other_freqs, size=k_ctrl, replace=False).tolist()
+                rmask = torch.ones((p, p), dtype=torch.bool, device=fft2.device)
+                _set_pairs(rmask, [int(x) for x in chosen], False)
+                r_eval = _eval_mask(rmask)
+                rand_accs.append(r_eval["test_acc"])
+                rand_losses.append(r_eval["test_loss_fp64"])
+
+        return {
+            "applicable": True,
+            "fixed_freqs": valid_freqs,
+            "k": len(valid_freqs),
+            "baseline": baseline_eval,
+            "restricted": restricted_eval,
+            "excluded": excluded_eval,
+            "random_excluded_test_acc_mean": float(np.mean(rand_accs)) if rand_accs else None,
+            "random_excluded_test_acc_std": float(np.std(rand_accs)) if rand_accs else None,
+            "random_excluded_test_loss_mean": float(np.mean(rand_losses)) if rand_losses else None,
+            "causal_specificity_acc_gap": (
+                float(np.mean(rand_accs) - excluded_eval["test_acc"]) if rand_accs else None
+            ),
+        }
+    finally:
+        if was_training:
+            model.train()
 
 
 @torch.no_grad()
@@ -429,22 +594,47 @@ def compute_geometry_diagnostics(model: nn.Module, *, include_gradient: bool = T
         "max_spectral_norm": float(max_spec),
         "mean_effective_rank": float(np.mean(eff_ranks)) if eff_ranks else 0.0,
         "nlm_grad_weight_cos": nlm_cos,
+        "abs_nlm_grad_weight_cos": abs(nlm_cos) if nlm_cos is not None else None,
     }
 
 
-def compute_ce_zero_sum_error(logits: torch.Tensor, targets: torch.Tensor) -> dict[str, float]:
-    """Compare stock and cancellation-resistant CE on the same detached logits.
+def compute_ce_zero_sum_error(
+    logits: torch.Tensor,
+    targets: torch.Tensor,
+    loss_cfg: Optional[LossConfig] = None,
+) -> dict[str, float]:
+    """Compare stock, cancellation-resistant, and actual training-loss logit gradients.
 
     Local explanation:
-        Recompute both CE gradients irrespective of which objective trained the network.
-        Use a higher-precision log1p reference to quantify Softmax Collapse onset
-        (Prieto et al. 2501.04697; Janati et al. 2608.07436 §4.4).
+        Computes `|1^T g|` for stock float32 CE, float32 `log1p`-CE, and the configured
+        training objective (e.g., `stablemax`, `fp64_ce`, `stock_ce`, `log1p_ce`, `harmonic`
+        on Euclidean log-scores, or `r2g` logit term) alongside a float64 log1p reference.
     """
     z32 = logits.detach().to(torch.float32).requires_grad_(True)
     loss32 = F.cross_entropy(z32, targets)
     g32 = torch.autograd.grad(loss32, z32)[0]
     g_acc = torch.autograd.grad(accurate_cross_entropy(z32, targets), z32)[0]
     row_sum_err = float(g32.sum(dim=-1).abs().max().item()) * float(logits.shape[0])
+    log1p_err = float(g_acc.sum(dim=-1).abs().max().item()) * float(logits.shape[0])
+    # Compute zero-sum error for the actual configured training loss on these decision scores.
+    actual_err = log1p_err
+    if loss_cfg is not None:
+        if loss_cfg.name == "stock_ce":
+            actual_err = row_sum_err
+        elif loss_cfg.name == "stablemax":
+            z_sm = logits.detach().to(torch.float32).requires_grad_(True)
+            g_sm = torch.autograd.grad(stablemax_cross_entropy(z_sm, targets), z_sm)[0]
+            actual_err = float(g_sm.sum(dim=-1).abs().max().item()) * float(logits.shape[0])
+        elif loss_cfg.name == "fp64_ce":
+            z_64 = logits.detach().to(torch.float64).requires_grad_(True)
+            g_64_act = torch.autograd.grad(float64_cross_entropy(z_64, targets), z_64)[0]
+            actual_err = float(g_64_act.sum(dim=-1).abs().max().item()) * float(logits.shape[0])
+        elif loss_cfg.name in ("log1p_ce", "harmonic", "r2g"):
+            actual_err = log1p_err
+        else:
+            z_fb = logits.detach().to(torch.float32).requires_grad_(True)
+            g_fb = torch.autograd.grad(stock_cross_entropy(z_fb, targets), z_fb)[0]
+            actual_err = float(g_fb.sum(dim=-1).abs().max().item()) * float(logits.shape[0])
     # A higher-precision cancellation-resistant reference still has finite precision.
     z64 = logits.detach().to(torch.float64).requires_grad_(True)
     loss64 = float64_cross_entropy(z64, targets)
@@ -462,7 +652,8 @@ def compute_ce_zero_sum_error(logits: torch.Tensor, targets: torch.Tensor) -> di
     sc_frac = float(((per32 == 0.0) & (per64 > 0.0)).float().mean().item())
     return {
         "stock_ce_zero_sum_max_err": row_sum_err,
-        "log1p_ce_zero_sum_max_err": float(g_acc.sum(dim=-1).abs().max().item()) * logits.shape[0],
+        "log1p_ce_zero_sum_max_err": log1p_err,
+        "actual_loss_zero_sum_max_err": actual_err,
         "stock_ce_rel_grad_err": rel_err,
         "softmax_collapse_frac": sc_frac,
     }

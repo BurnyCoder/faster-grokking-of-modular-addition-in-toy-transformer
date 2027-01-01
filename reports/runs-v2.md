@@ -1,0 +1,41 @@
+# Campaign v2 Run Matrix & Resource Ledger
+
+**Status:** Protocol locked (`2027-01-01`) · Zero Campaign v2 runs executed yet · Confirmation seeds `{0..19}` 100% untouched.  
+**Protocol:** [preregistration-v2.md](preregistration-v2.md) · **Historical v1 Matrix (frozen):** [runs.md](runs.md)  
+**Output Namespace:** `results/v2/<stage>/`, `checkpoints/v2/<stage>/`, `logs/v2/`  
+**Hardware:** Local NVIDIA GeForce RTX 5070 Laptop GPU (8,151 MiB VRAM, TF32 disabled, sequential 1-process execution), PyTorch `2.11.0+cu128`.  
+**Compute Cost:** \$0.00 (local workstation GPU; no cloud pods).  
+**Observed Resource Envelope (from v1 hardware snapshots):** Peak GPU VRAM `< 400 MiB` (~5% of 8 GiB), Process RAM `~1.5–2.2 GiB`, CPU utilization `~25–35%`.
+
+---
+
+## How Campaign v2 Differs from Frozen v1 Screening Runs
+
+| Dimension | Frozen v1 Screening (`results/stage1..4/`) | Campaign v2 (`results/v2/`) |
+|---|---|---|
+| **Seeds** | `{101, 102, 103}` only (selection & reporting shared) | Disjoint `{101..103}` (S4R) → `{101..105}` (S5) → **untouched `{0..19}` (S6)** |
+| **Monitoring** | Early-stopping at verification; pre-update full-batch latch; no minibatch drop trigger | Full `search_budget + H_min` budget; every-update post-update full-train check on all modes |
+| **Clocks** | Single `train_wall_s` (onset only in headline) | Four separate clocks (`train`, `eval`, `mech`, `end_to_end`) + both onset & verification |
+| **Provenance** | Config JSON only | Adds `git_commit`, `git_dirty`, `init_weight_sha256`, `split_indices_sha256`, `software_env` |
+| **Crash Recovery** | Terminal checkpoint only | Periodic atomic `.resume.*` snapshots every 1,000 steps / 10 min + `--auto-resume` |
+| **2L Architecture** | `local_preln` (`x + A(LN(x))`, `nn.Linear` init) | Primary `grokfast` (`LN(x) + A(LN(x))`, MHA init) + 5-seed `local_preln` & `openai_postln` bridges |
+| **Reversal Hygiene** | Ordered split only | Tracks `test_acc_no_rev` on ordered splits + dedicated `split_mode="unordered"` sensitivity block |
+
+---
+
+## Planned Campaign v2 Run Matrix
+
+| Stage ID | Status | Task & Architecture | Seeds | Runs | Budget (`Search + H_min`) | Est. GPU Time | Purpose & Hypotheses |
+|---|---|---|---|---:|---|---:|---|
+| `v2_s4r_diag` | Planned | Nanda 1L `p=113` 30% FB (`Go-MUON SVD stock_ce`) | `101` (3× default + 2× deterministic) | 5 | `5,000 + 5,000` | ~0.7 h | Diagnose historical `S2-02` vs `S3-00` seed-101 repeat disagreement |
+| `v2_s4r_nanda` | Planned | Nanda 1L `p=113` 30% FB (13 symmetric configs) | `101–103` | 39 | `10,000 + 5,000` | ~5.5 h | Equal-coverage v2 screening (Cand A ± clip, Cand B ± clip, Muon, SOAP 3e-3/6e-3, C-Muon, Go-MUON SVD, Lean5, Lion+Clip, AdamW ± clip) |
+| `v2_s4r_power` | Planned | Power 2L `grokfast` `p=97` (50% BS=512, 30% BS=512, 50% FB) | `101–103` | 54 | `6k/10k + 5k` | ~7.5 h | Symmetric v2 screening & missing Stage 4b2 cells on upstream `grokfast` block |
+| `v2_s4r_noncomm` | Planned | Power 2L `grokfast`: `S5` (50% BS=960) & `mod_div` (50% BS=512) | `101–103` | 36 | `15k/10k + 5k` | ~4.5 h | Tune Goldilocks AdamW comparator + Cand A/B/Muon on non-abelian & order-sensitive tasks |
+| `v2_s5_01_ablations` | Planned | Nanda 1L (15 matched arms) + Power 2L 50% (6 arms) + Track 2B (4 arms) | `101–105` (`101–103` T2B) | 117 | `10k/6k + 10k` | ~12.0 h | $H_6$ single-factor ablations: clipping, angular schedule, shrinkage match, C-Muon norm, Che `B_bar`, Haar QR, clean 2-table scale |
+| `v2_s5_02_timing` | Planned | Nanda 1L `p=113` 30% FB (5 interleaved timing rounds + PE1/2/3/5 sweep) | `101–105` | 25 + timing | `10,000 + 10,000` | ~3.0 h | $H_{3a}$ (PE vs SVD) & $H_{3b}$ (eager / resident / chunk-sync / CUDAGraph / compile) with thermal telemetry |
+| **LOCK GATE** | Planned | Commit `reports/v2-lock-manifest.json` + tag `v2-pre-confirmation-lock` | — | — | — | — | Freeze Cand A, Cand B, and fastest baseline per benchmark BEFORE opening `{0..19}` |
+| `v2_s6_01_nanda` | Planned | Nanda 1L `p=113` 30% FB: $H_1$ (4 arms × 20), $H_2$ $2\times 2$ (6 extra arms × 20 + 5×50k stress), $H_4$ milestones + random-label, Unordered split (4×10) | `0–19` (`0–9` unord, `0–4` stress/H4) | ~245 | `15,000 + 10,000` (`50k` stress) | ~28.0 h | Confirmatory $H_1$ (2/6 Holm), $H_2$ McNemar + stress, $H_4$ causal Fourier, unordered-pair sensitivity |
+| `v2_s6_02_power_h5` | Planned | Power 2L `grokfast`: 50% BS=512 (4×20), 30% BS=512 (4×20), 50% FB (3×10), `local_preln` & `openai_postln` bridges (3×5×2), $H_5$ `S5` (5×10) & `mod_div` (4×10), Sensitivity (`50–54`) | `0–19`, `0–9`, `0–4`, `50–54` | ~340 | `8k/15k/25k + 10k` | ~30.0 h | Confirmatory $H_1$ (4/6 Holm), cross-arch bridges, $H_5$ vs tuned AdamW + spherical rate, sensitivity |
+| `v2_s7_optional` | Optional | Alternative methods (`Scion` / `PSGD`) if warranted after Stage 6 | `101–103` → `200–219` | TBD | `10k + 10k` | Optional | Strictly separate exploratory follow-up |
+
+**Estimated Total Local Compute:** ~88 GPU hours (~3.7 days wall clock, well inside the 1-week budget, \$0 cloud cost). Actual per-step timings will be updated from measured Stage 4R and Stage 5 runs after each milestone.

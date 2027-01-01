@@ -23,6 +23,8 @@ Regenerate tables, figures, architecture and training diagrams, the short illust
 
 ## Future experiments
 
+Campaign v2 operationalizes the handoff below under a frozen, separately versioned protocol: see [preregistration-v2.md](preregistration-v2.md), [runs-v2.md](runs-v2.md), and [v2_review_01_protocol.md](reviews/v2_review_01_protocol.md). All v1 records remain frozen and strictly separated from `results/v2/`.
+
 1. Before long training, implement periodic atomic checkpoints, verify restart equivalence and publish the exact comparison matrix and analysis choices. Preserve historical checkpoints as recorded. For upstream replications, match the reference architecture, initialization, parameter groups, clipping set and schedule across arms. Freeze any remaining local differences in writing.
 2. Fill the missing screening comparisons using a single version of the monitoring policy for all paired arms. Keep local and upstream variants separate. Allocate comparable search resources to baselines. Explicitly decide whether candidate B requires clipping. The selected unclipped recipe differs from the original definition.
 3. Run the planned component ablations and separate systems benchmark. Record end-to-end timing as well as training counters, warm-up, repeated measurements and resource use. This requires a later hardware campaign. No GPU work belongs to this audit.

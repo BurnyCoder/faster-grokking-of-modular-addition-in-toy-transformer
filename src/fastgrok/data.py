@@ -10,6 +10,7 @@ Global context:
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 from dataclasses import dataclass
 from typing import Optional
@@ -37,6 +38,11 @@ class DatasetBundle:
     modulus: int
     task_name: str
     op_symbol: str
+    split_mode: str = "ordered"
+    split_indices_sha256: str = ""
+    # For commutative addition tasks on the p x p grid: True on held-out pairs (a, b)
+    # with a != b whose reversed pair (b, a) is also held out (never in training).
+    test_no_rev_mask: Optional[torch.Tensor] = None
 
     def format_example(self, inp: torch.Tensor, target: int, pred: Optional[int] = None) -> str:
         """Render a human-readable equation string for live dashboards and reports."""
@@ -164,20 +170,64 @@ def build_dataset(cfg: TaskConfig, device: torch.device) -> DatasetBundle:
         raise ValueError(f"Unknown task name: {cfg.name}")
 
     # Deterministically split into strictly disjoint train and test subsets.
+    if cfg.split_mode not in ("ordered", "unordered"):
+        raise ValueError(f"Unknown split_mode: {cfg.split_mode!r}")
+    commutative_grid = cfg.name in ("mod_add_nanda", "mod_add_power", "random_label_nanda")
+    if cfg.split_mode == "unordered" and not commutative_grid:
+        raise ValueError(f"split_mode='unordered' is only defined for commutative addition grids, got {cfg.name!r}")
+
     n_total = len(all_inputs)
     n_train = int(cfg.train_fraction * n_total)
     if not (0 < n_train < n_total):
         raise ValueError(f"Invalid train_fraction={cfg.train_fraction} for n_total={n_total}")
 
     gen = torch.Generator().manual_seed(cfg.split_seed)
-    perm = torch.randperm(n_total, generator=gen)
-    train_idx = perm[:n_train]
-    test_idx = perm[n_train:]
+    if cfg.split_mode == "ordered":
+        perm = torch.randperm(n_total, generator=gen)
+        train_idx = perm[:n_train]
+        test_idx = perm[n_train:]
+    else:
+        # Group canonical unordered pairs {(a, b), (b, a)} with a <= b so zero reversed pairs
+        # cross between train and test (2027-01-01 independent review handoff #2).
+        groups: list[list[int]] = []
+        for i in range(p):
+            groups.append([i * p + i])
+            for j in range(i + 1, p):
+                groups.append([i * p + j, j * p + i])
+        g_perm = torch.randperm(len(groups), generator=gen).tolist()
+        n_train_groups = int(cfg.train_fraction * len(groups))
+        if not (0 < n_train_groups < len(groups)):
+            raise ValueError(f"Invalid unordered train_fraction={cfg.train_fraction} for {len(groups)} groups")
+        train_list = [idx for g_i in g_perm[:n_train_groups] for idx in groups[g_i]]
+        test_list = [idx for g_i in g_perm[n_train_groups:] for idx in groups[g_i]]
+        train_idx = torch.tensor(train_list, dtype=torch.long)
+        test_idx = torch.tensor(test_list, dtype=torch.long)
 
     # Explicit anti-leakage assertion on disjoint split indices.
     train_mask = torch.zeros(n_total, dtype=torch.bool)
     train_mask[train_idx] = True
     assert not bool(train_mask[test_idx].any()), "Train/test data leakage detected!"
+
+    # Hash canonical CPU int64 split indices so paired arms certify identical partitions.
+    h = hashlib.sha256()
+    h.update(cfg.split_mode.encode("utf-8"))
+    h.update(b"\0")
+    h.update(train_idx.to(torch.int64).contiguous().numpy().tobytes())
+    h.update(b"\0")
+    h.update(test_idx.to(torch.int64).contiguous().numpy().tobytes())
+    split_sha = h.hexdigest()
+
+    # For commutative p x p addition grids, flag held-out pairs (a, b) with a != b whose
+    # reverse (b, a) is also held out (allowing reversal-free accuracy tracking on ordered splits).
+    test_no_rev_mask: Optional[torch.Tensor] = None
+    if commutative_grid:
+        test_a = test_idx // p
+        test_b = test_idx % p
+        rev_idx = test_b * p + test_a
+        no_rev = (test_a != test_b) & (~train_mask[rev_idx])
+        if cfg.split_mode == "unordered":
+            assert bool((~train_mask[rev_idx]).all()), "Unordered split leaked a reversed pair!"
+        test_no_rev_mask = no_rev.to(device=device, non_blocking=True)
 
     return DatasetBundle(
         train_inputs=all_inputs[train_idx].to(device=device, non_blocking=True),
@@ -193,4 +243,7 @@ def build_dataset(cfg: TaskConfig, device: torch.device) -> DatasetBundle:
         modulus=modulus,
         task_name=cfg.name,
         op_symbol=op_symbol,
+        split_mode=cfg.split_mode,
+        split_indices_sha256=split_sha,
+        test_no_rev_mask=test_no_rev_mask,
     )

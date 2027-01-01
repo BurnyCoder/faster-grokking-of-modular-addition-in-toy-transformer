@@ -26,6 +26,15 @@ DEFAULT_SKIP_PATTERNS: tuple[str, ...] = (
     "unembed",
 )
 
+# Upstream Clip to Grok skip patterns (https://github.com/NiftyliuS/cliptogrok/blob/main/norms.py#L35-L46):
+# excludes token embeddings and readout head while including position embeddings.
+UPSTREAM_SKIP_PATTERNS: tuple[str, ...] = (
+    "token_embeddings",
+    "token_embed",
+    "head",
+    "unembed",
+)
+
 
 @torch.no_grad()
 def project_to_sphere(

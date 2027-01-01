@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import time
 import urllib.request
 from dataclasses import dataclass, field
@@ -144,21 +145,30 @@ def sample_predictions(
 @torch.no_grad()
 def _split_metrics(
     model: nn.Module, inputs: torch.Tensor, targets: torch.Tensor, loss_cfg: LossConfig,
-    split: str, chunk_size: int = 2048,
+    split: str, chunk_size: int = 2048, no_rev_mask: Optional[torch.Tensor] = None,
 ) -> dict[str, float]:
-    """Keep the original softmax comparison and also report StableMax log loss.
+    """Keep the original softmax comparison and also report StableMax log loss and reversal-free accuracy.
 
     The probability link changes predictive loss even though it preserves argmax.
     See https://arxiv.org/pdf/2501.04697#page=5, Eqs. 5–6 and Proposition 1.
     """
     correct = 0
+    no_rev_correct = 0
+    no_rev_total = 0
     ce_sum = stablemax_sum = 0.0
     for i in range(0, len(inputs), chunk_size):
         batch = slice(i, i + chunk_size)
         labels = targets[batch]
         scores = predict_logits(model, inputs[batch], loss_cfg=loss_cfg)
         require_finite(scores, f"{split} logits")
-        correct += int((scores.argmax(dim=-1) == labels).sum().item())
+        hits = scores.argmax(dim=-1) == labels
+        correct += int(hits.sum().item())
+        if no_rev_mask is not None:
+            nr = no_rev_mask[batch]
+            n_nr = int(nr.sum().item())
+            if n_nr > 0:
+                no_rev_correct += int(hits[nr].sum().item())
+                no_rev_total += n_nr
         # Weight chunk means by their sizes so a short last chunk has its proper share.
         ce_sum += float(float64_cross_entropy(scores, labels).item()) * len(labels)
         if loss_cfg.name == "stablemax":
@@ -166,6 +176,8 @@ def _split_metrics(
     if not math.isfinite(ce_sum) or not math.isfinite(stablemax_sum):
         raise FloatingPointError(f"Nonfinite {split} loss during evaluation")
     metrics = {f"{split}_acc": correct / len(inputs), f"{split}_loss_fp64": ce_sum / len(inputs)}
+    if no_rev_mask is not None and no_rev_total > 0:
+        metrics[f"{split}_acc_no_rev"] = no_rev_correct / no_rev_total
     if loss_cfg.name == "stablemax":
         metrics[f"{split}_stablemax_nll_fp64"] = stablemax_sum / len(inputs)
     return metrics
@@ -228,6 +240,23 @@ def _should_eval(step: int, cfg: ExperimentConfig, target_step: Optional[int]) -
     return (step % cfg.train.eval_every_late) == 0
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write UTF-8 text via sibling temporary file + fsync + atomic os.replace."""
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _atomic_torch_save(obj: Any, path: Path) -> None:
+    """Save a PyTorch bundle via sibling temporary file + atomic os.replace."""
+    tmp = path.with_name(path.name + ".tmp")
+    torch.save(obj, tmp)
+    os.replace(tmp, path)
+
+
 def _save_checkpoint_bundle(
     ckpt_base: Path,
     cfg: ExperimentConfig,
@@ -241,32 +270,46 @@ def _save_checkpoint_bundle(
     final_samples: list[dict[str, Any]],
     stream_state: dict[str, Any],
     collapse_probe: Optional[dict[str, float]],
+    *,
+    extra_meta: Optional[dict[str, Any]] = None,
 ) -> Path:
-    """Save weights as pure tensor `.pt` (loadable with weights_only=True) + sibling JSON/opt."""
+    """Atomically save pure-tensor `.pt` (weights_only=True safe) + sibling `.opt.pt` and `.meta.json`."""
     ckpt_base.parent.mkdir(parents=True, exist_ok=True)
-    # Pure tensor state_dict only -> safe for torch.load(..., weights_only=True) in dashboard!
-    torch.save({k: v.detach().cpu() for k, v in model.state_dict().items()}, ckpt_base)
+    # Write binary weights & optimizer first, then atomically commit `.meta.json` last so a
+    # crash mid-write never leaves a torn metadata file pointing at partial tensors.
+    _atomic_torch_save({k: v.detach().cpu() for k, v in model.state_dict().items()}, ckpt_base)
     opt_path = ckpt_base.with_suffix(".opt.pt")
-    torch.save({**comp_opt.state_dict(), "stream_state": stream_state}, opt_path)
+    _atomic_torch_save({**comp_opt.state_dict(), "stream_state": stream_state}, opt_path)
     meta_path = ckpt_base.with_suffix(".meta.json")
-    meta_path.write_text(
-        _strict_json(
-            {
-                "run_id": cfg.run_id,
-                "config": cfg.to_dict(),
-                "step": step,
-                "train_wall_s": train_wall_s,
-                "stability": stability,
-                "sample_predictions": final_samples,
-                "eval_history": eval_history,
-                "mech_history": mech_history,
-                "collapse_probe": collapse_probe,
-            },
-            "checkpoint metadata", indent=2,
-        ),
-        encoding="utf-8",
-    )
+    meta_payload: dict[str, Any] = {
+        "run_id": cfg.run_id,
+        "config": cfg.to_dict(),
+        "step": step,
+        "train_wall_s": train_wall_s,
+        "stability": stability,
+        "sample_predictions": final_samples,
+        "eval_history": eval_history,
+        "mech_history": mech_history,
+        "collapse_probe": collapse_probe,
+    }
+    if extra_meta:
+        meta_payload.update(extra_meta)
+    _atomic_write_text(meta_path, _strict_json(meta_payload, "checkpoint metadata", indent=2))
     return ckpt_base
+
+
+def _remove_resume_bundle(resume_base: Path) -> None:
+    """Remove transient periodic crash-recovery snapshots after clean final export."""
+    for p in (
+        resume_base,
+        resume_base.with_suffix(".opt.pt"),
+        resume_base.with_suffix(".meta.json"),
+    ):
+        if p.exists():
+            try:
+                p.unlink()
+            except OSError:
+                pass
 
 
 @dataclass
@@ -282,12 +325,14 @@ def run_training_loop(
     dataset: DatasetBundle,
     comp_opt: CompositeOptimizer,
     device: torch.device,
+    *,
+    provenance: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Return a completed summary or an explicitly separate numerical failure."""
     logger, log_path = _setup_file_logger(cfg.run_id, Path(cfg.train.log_dir))
     attempt = _Attempt()
     try:
-        return _train_and_export(cfg, model, dataset, comp_opt, device, logger, log_path, attempt)
+        return _train_and_export(cfg, model, dataset, comp_opt, device, logger, log_path, attempt, provenance=provenance)
     except (FloatingPointError, torch.linalg.LinAlgError) as exc:
         # A failed retry must never replace a valid earlier result or checkpoint.
         path = Path(cfg.train.results_dir) / "failed_attempts" / cfg.stage / f"{log_path.stem}.json"
@@ -297,6 +342,7 @@ def run_training_loop(
             "failed_step": attempt.step, "reason": str(exc), "config": cfg.to_dict(),
             "effective_device": device.type, "log_path": str(log_path),
             "failure_path": str(path), "eval_history": attempt.evaluations,
+            "provenance": provenance or {},
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         encoded = _strict_json(failure, "failure record", indent=2)
@@ -323,8 +369,11 @@ def _train_and_export(
     logger: logging.Logger,
     log_path: Path,
     attempt: _Attempt,
+    *,
+    provenance: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Run the numerical work without packaging a failed attempt as a completion."""
+    run_wall_t0 = time.perf_counter()
     logger.info("Starting run_id=%s method=%s track=%s seed=%d", cfg.run_id, cfg.method_label, cfg.track, cfg.train.seed)
     logger.info("Config: %s", cfg.to_json())
 
@@ -400,8 +449,14 @@ def _train_and_export(
     eval_history = attempt.evaluations
     mech_history: list[dict[str, Any]] = []
     train_wall_s = 0.0
+    eval_wall_s = 0.0
+    mech_wall_s = 0.0
+    base_e2e_wall_s = 0.0
     stream_state = None
     collapse_probe_result: Optional[dict[str, float]] = None
+    milestones_saved: set[str] = set()
+    milestone_paths: dict[str, str] = {}
+    provenance_out: dict[str, Any] = dict(provenance or {})
     if cfg.train.resume_from:
         ckpt_p = Path(cfg.train.resume_from)
         meta_p = ckpt_p.with_suffix(".meta.json")
@@ -440,20 +495,45 @@ def _train_and_export(
         eval_history.extend(meta["eval_history"])
         mech_history = list(meta["mech_history"])
         train_wall_s = float(meta["train_wall_s"])
+        eval_wall_s = float(meta.get("eval_wall_s", 0.0))
+        mech_wall_s = float(meta.get("mech_wall_s", 0.0))
+        base_e2e_wall_s = float(meta.get("end_to_end_wall_s", 0.0))
         collapse_probe_result = meta.get("collapse_probe")
+        milestones_saved = set(meta.get("milestones_saved", []))
+        milestone_paths = dict(meta.get("milestone_paths", {}))
+        if meta.get("init_weight_sha256"):
+            provenance_out["init_weight_sha256"] = meta["init_weight_sha256"]
+        if meta.get("split_indices_sha256"):
+            provenance_out["split_indices_sha256"] = meta["split_indices_sha256"]
         logger.info("Resumed cleanly from %s at step %d", ckpt_p, start_step)
+
+    def _current_e2e_wall_s() -> float:
+        return base_e2e_wall_s + (time.perf_counter() - run_wall_t0)
 
     @torch.no_grad()
     def _evaluate(step: int, wall_s: float, trigger_reason: str = "cadence") -> dict[str, Any]:
+        nonlocal eval_wall_s
+        t_ev0 = time.perf_counter()
         model.eval()
         train = _split_metrics(model, dataset.train_inputs, dataset.train_targets, cfg.loss, "train")
-        test = _split_metrics(model, dataset.test_inputs, dataset.test_targets, cfg.loss, "test")
+        test = _split_metrics(
+            model,
+            dataset.test_inputs,
+            dataset.test_targets,
+            cfg.loss,
+            "test",
+            no_rev_mask=dataset.test_no_rev_mask,
+        )
         model.train()
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        eval_wall_s += time.perf_counter() - t_ev0
         rec = {
             "step": step,
             "epoch": examples_seen(step) / n_train,
             "examples_seen": examples_seen(step),
             "train_wall_s": float(wall_s),
+            "end_to_end_wall_s": float(_current_e2e_wall_s()),
             **train, **test,
             "trigger": trigger_reason,
         }
@@ -583,6 +663,18 @@ def _train_and_export(
     first_99_seen = any(r["test_acc"] >= 0.99 and r["step"] <= cfg.train.search_budget for r in eval_history)
     verification_step = compute_next_verified_target(eval_history, cfg.train.search_budget, cfg.train.stability_horizon)
     actual_steps_executed = start_step
+    last_snapshot_t = time.perf_counter()
+    resume_bundle_path = Path(cfg.train.checkpoint_dir) / cfg.stage / f"{cfg.run_id}.resume.pt"
+
+    def _save_milestone(tag: str, cur_step: int) -> None:
+        if not cfg.train.save_milestone_checkpoints or tag in milestones_saved:
+            return
+        m_path = Path(cfg.train.checkpoint_dir) / cfg.stage / f"{cfg.run_id}.milestone_{tag}.pt"
+        m_path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_torch_save({k: v.detach().cpu() for k, v in model.state_dict().items()}, m_path)
+        milestones_saved.add(tag)
+        milestone_paths[tag] = str(m_path)
+        logger.info("Saved milestone checkpoint %s at step=%d -> %s", tag, cur_step, m_path)
 
     model.train()
     if device.type == "cuda":
@@ -622,9 +714,11 @@ def _train_and_export(
                 if device.type == "cuda":
                     torch.cuda.synchronize(device)
                 train_wall_s += time.perf_counter() - chunk_t0
+                t_m0 = time.perf_counter()
                 raw_geom_before_step = compute_geometry_diagnostics(model)
                 if device.type == "cuda":
                     torch.cuda.synchronize(device)
+                mech_wall_s += time.perf_counter() - t_m0
                 chunk_t0 = time.perf_counter()
 
             comp_opt.step()
@@ -639,18 +733,28 @@ def _train_and_export(
         # Monitor from initialization so a relapse on the next step is observable.
         drop_happened = False
         if not do_cadence:
+            t_mon0 = time.perf_counter()
             train_acc = _training_accuracy(model, dataset, cfg.loss)
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            eval_wall_s += time.perf_counter() - t_mon0
             drop_happened = first_train is not None and train_acc < cfg.train.train_drop_trigger_acc
         if do_cadence or drop_happened or is_mech_step:
             if do_cadence or drop_happened:
                 rec = _evaluate(step, train_wall_s, trigger_reason="train_drop" if drop_happened else "cadence")
                 train_acc = rec["train_acc"]
                 if rec["test_acc"] >= 0.99 and step <= cfg.train.search_budget:
+                    if not first_99_seen:
+                        _save_milestone("first_99", step)
                     first_99_seen = True
 
                 # Fit training-only float64 linear probe on the first observed post-grok collapse.
                 if first_99_seen and rec["test_acc"] < 0.95 and collapse_probe_result is None:
+                    t_p0 = time.perf_counter()
                     collapse_probe_result = fit_float64_linear_probe(model, dataset)
+                    if device.type == "cuda":
+                        torch.cuda.synchronize(device)
+                    mech_wall_s += time.perf_counter() - t_p0
                     collapse_probe_result["collapse_step"] = float(step)
                     collapse_probe_result["collapse_test_acc"] = float(rec["test_acc"])
                     logger.warning(
@@ -690,14 +794,32 @@ def _train_and_export(
                     )
 
             if is_mech_step:
-                # Graph replay cannot expose an unmodified pre-update gradient.
-                geom = raw_geom_before_step or compute_geometry_diagnostics(model, include_gradient=False)
+                t_m1 = time.perf_counter()
+                # Record post-update weight geometry aligned with Fourier AND pre-update NLM gradient cosine.
+                post_geom = compute_geometry_diagnostics(model, include_gradient=False)
+                if raw_geom_before_step is not None:
+                    post_geom["nlm_grad_weight_cos"] = raw_geom_before_step["nlm_grad_weight_cos"]
+                    post_geom["abs_nlm_grad_weight_cos"] = raw_geom_before_step["abs_nlm_grad_weight_cos"]
+                    post_geom["pre_update_rms_weight_norm"] = raw_geom_before_step["rms_weight_norm"]
+                    post_geom["pre_update_max_spectral_norm"] = raw_geom_before_step["max_spectral_norm"]
                 fourier = compute_fourier_diagnostics(model, dataset, loss_cfg=cfg.loss)
                 with torch.no_grad():
                     tr_lg = predict_logits(model, dataset.train_inputs[: min(1024, n_train)], loss_cfg=cfg.loss)
-                ce_err = compute_ce_zero_sum_error(tr_lg, dataset.train_targets[: min(1024, n_train)])
-                mech_rec = {"step": step, "geometry_weights_step": step - int(raw_geom_before_step is not None),
-                            **geom, **ce_err, **{k: v for k, v in fourier.items() if k != "embed_spectrum"}}
+                ce_err = compute_ce_zero_sum_error(
+                    tr_lg, dataset.train_targets[: min(1024, n_train)], loss_cfg=cfg.loss
+                )
+                if device.type == "cuda":
+                    torch.cuda.synchronize(device)
+                mech_wall_s += time.perf_counter() - t_m1
+                mech_rec = {
+                    "step": step,
+                    "post_weights_step": step,
+                    "geometry_weights_step": step - int(raw_geom_before_step is not None),
+                    "nlm_weights_step": (step - 1) if raw_geom_before_step is not None else None,
+                    **post_geom,
+                    **ce_err,
+                    **{k: v for k, v in fourier.items() if k != "embed_spectrum"},
+                }
                 _strict_json(mech_rec, "diagnostics")
                 mech_history.append(mech_rec)
                 _post_telemetry(
@@ -714,11 +836,62 @@ def _train_and_export(
             # §4 specifies the full budget even after a qualifying window.
             # Later drops affect full-run stability, not an already completed window.
             if step == verification_step:
+                _save_milestone("verified_99", step)
                 logger.info("Verified sustained >=99%% through step=%d. Continuing scheduled follow-up.", step)
 
         train_correct.append(round(train_acc * n_train))
         if first_train is None and train_acc >= 0.99:
             first_train = step
+            _save_milestone("train_99", step)
+
+        # Periodic atomic crash-recovery snapshot aligned on scheduled eval steps so
+        # interrupted-and-resumed runs never alter the evaluation grid or drop observations.
+        if do_cadence and step < cfg.train.total_budget:
+            by_steps = cfg.train.checkpoint_every_steps > 0 and (step % cfg.train.checkpoint_every_steps == 0)
+            by_time = (
+                cfg.train.checkpoint_every_minutes > 0.0
+                and (time.perf_counter() - last_snapshot_t) >= (cfg.train.checkpoint_every_minutes * 60.0)
+            )
+            if by_steps or by_time:
+                snap_stab = compute_stability_metrics(
+                    eval_history, cfg.train.search_budget, cfg.train.stability_horizon,
+                    first_train_99_step=first_train,
+                )
+                _save_checkpoint_bundle(
+                    resume_bundle_path,
+                    cfg,
+                    model,
+                    comp_opt,
+                    step,
+                    train_wall_s,
+                    eval_history,
+                    mech_history,
+                    snap_stab,
+                    [],
+                    {
+                        "device": device.type,
+                        "mode": effective_mode,
+                        "train_correct_by_step": train_correct,
+                        "generator": mb_gen.get_state(),
+                        "permutation": perm_idx.cpu(),
+                        "cursor": mb_cursor,
+                        "cpu_rng": torch.get_rng_state(),
+                        "cuda_rng": torch.cuda.get_rng_state(device) if device.type == "cuda" else None,
+                    },
+                    collapse_probe_result,
+                    extra_meta={
+                        "eval_wall_s": float(eval_wall_s),
+                        "mech_wall_s": float(mech_wall_s),
+                        "end_to_end_wall_s": float(_current_e2e_wall_s()),
+                        "milestones_saved": sorted(milestones_saved),
+                        "milestone_paths": milestone_paths,
+                        "init_weight_sha256": provenance_out.get("init_weight_sha256"),
+                        "split_indices_sha256": provenance_out.get("split_indices_sha256"),
+                    },
+                )
+                last_snapshot_t = time.perf_counter()
+                logger.info("Saved atomic crash-recovery snapshot at step=%d -> %s", step, resume_bundle_path)
+
         if device.type == "cuda":
             torch.cuda.synchronize(device)
         chunk_t0 = time.perf_counter()
@@ -748,12 +921,14 @@ def _train_and_export(
         short_cost = estimate_step_flops(cfg.model, dataset.seq_len, dataset.num_classes, remainder, cfg.optimizer)
         flops_to_grok -= short_batches(crossing) * (flops_per_step - short_cost)
 
+    final_e2e_wall_s = float(_current_e2e_wall_s())
     summary = {
         "run_id": cfg.run_id,
         "stage": cfg.stage,
         "track": cfg.track,
         "method_label": cfg.method_label,
         "config": cfg.to_dict(),
+        "provenance": provenance_out,
         "effective_execution_mode": effective_mode,
         "effective_device": device.type,
         "monitoring": "full_train_each_update_from_initialization",
@@ -767,6 +942,9 @@ def _train_and_export(
         "steps_per_epoch": float(steps_per_epoch),
         "examples_seen": examples_seen(actual_steps_executed),
         "total_train_wall_s": float(train_wall_s),
+        "total_eval_wall_s": float(eval_wall_s),
+        "total_mech_wall_s": float(mech_wall_s),
+        "total_end_to_end_wall_s": final_e2e_wall_s,
         "ms_per_step": float(ms_per_step),
         "flops_per_step": float(flops_per_step),
         "flops_basis": "nominal full minibatch estimate, with short batches included at actual size in the total",
@@ -776,6 +954,7 @@ def _train_and_export(
         "final_geometry": final_geom,
         "final_fourier": final_fourier,
         "collapse_probe": collapse_probe_result,
+        "milestone_checkpoints": milestone_paths,
         "sample_predictions": final_samples,
         "hardware": _hardware_snapshot(device),
         "log_path": str(log_path),
@@ -787,13 +966,16 @@ def _train_and_export(
     encoded = _strict_json(summary, "final summary", indent=2)
     logger.info("=== FINAL SUMMARY run_id=%s ===", cfg.run_id)
     logger.info(
-        "T_train99=%s | T_first95=%s | T_first99=%s | T_sust95=%s | T_sust99=%s | W_sust99=%s | ms/step=%.3f | collapses=%d",
+        "T_train99=%s | T_first95=%s | T_first99=%s | T_sust95=%s | T_sust99=%s | T_ver99=%s | W_sust99=%s | W_ver99=%s | E2E=%.2fs | ms/step=%.3f | collapses=%d",
         stability["t_train_99"],
         stability["t_first_95"],
         stability["t_first_99"],
         stability["t_sustained_95"],
         stability["t_sustained_99"],
+        stability["t_verified_99"],
         f"{stability['w_sustained_99']:.3f}s" if stability["w_sustained_99"] is not None else "DNF",
+        f"{stability['w_verified_99']:.3f}s" if stability["w_verified_99"] is not None else "DNF",
+        final_e2e_wall_s,
         ms_per_step,
         stability["collapse_count_after_99"],
     )
@@ -803,7 +985,7 @@ def _train_and_export(
     res_dir = Path(cfg.train.results_dir) / cfg.stage
     res_dir.mkdir(parents=True, exist_ok=True)
     res_path = res_dir / f"{cfg.run_id}.json"
-    res_path.write_text(encoded, encoding="utf-8")
+    _atomic_write_text(res_path, encoded)
     summary["result_path"] = str(res_path)
 
     if cfg.train.save_checkpoint:
@@ -826,7 +1008,17 @@ def _train_and_export(
                 "cuda_rng": torch.cuda.get_rng_state(device) if device.type == "cuda" else None,
             },
             collapse_probe_result,
+            extra_meta={
+                "eval_wall_s": float(eval_wall_s),
+                "mech_wall_s": float(mech_wall_s),
+                "end_to_end_wall_s": final_e2e_wall_s,
+                "milestones_saved": sorted(milestones_saved),
+                "milestone_paths": milestone_paths,
+                "init_weight_sha256": provenance_out.get("init_weight_sha256"),
+                "split_indices_sha256": provenance_out.get("split_indices_sha256"),
+            },
         )
         summary["checkpoint_path"] = str(ckpt_path)
 
+    _remove_resume_bundle(resume_bundle_path)
     return summary
