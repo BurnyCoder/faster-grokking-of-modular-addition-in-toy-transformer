@@ -4,6 +4,7 @@ from itertools import permutations
 import argparse
 import json
 from pathlib import Path
+import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "results/2027-01-01"
@@ -41,7 +42,10 @@ def inputs(task):
     a, b = torch.cartesian_prod(torch.arange(p), torch.arange(int(task["name"] == "mod_div_power"), p)).T
     eq = torch.full_like(a, p)
     tokens = [a, b, eq] if task["name"].endswith("nanda") else [a, eq + 1, b, eq]
-    if task["name"] == "s5_power":
+    if task["name"] == "random_label_nanda":
+        rng = torch.Generator().manual_seed(task["split_seed"] + 999_983)
+        y = torch.randint(p, (len(a),), generator=rng)
+    elif task["name"] == "s5_power":
         group = list(permutations(range(5)))
         ids = {v: i for i, v in enumerate(group)}
         y = torch.tensor([ids[tuple(right[k] for k in left)] for left in group for right in group])
@@ -90,12 +94,30 @@ def forward(w, x, cfg):
     return affine(norm(h[:, -1], "ln_f"), "head") if power else affine(h[:, -1], "unembed")
 
 
-def score(entry):
+def public_files(manifest):
+    """Resolve the public intersection by weight digest after fixing the full sample."""
+    from huggingface_hub import hf_hub_download
+    by_id = {r["id"]:r for r in json.loads((ROOT / "reports/generated/hub.json").read_bytes())}
+    for entry in manifest:
+        rid = Path(entry["source"]).stem
+        if rid not in by_id:
+            print(f"No published model for {rid}")
+            continue
+        record = by_id[rid]
+        if entry["sha256"] != record["sha256"]:
+            raise ValueError(f"Different public checkpoint for {rid}")
+        files = [Path(hf_hub_download(record["repo"], name, revision=record["revision"],
+                                     cache_dir=ROOT / ".cache/hf"))
+                 for name in ("checkpoint.pt", "checkpoint.meta.json")]
+        yield entry, *files
+
+
+def score(entry, path, sidecar):
     """Compare exact counts and diagnose commutativity on wholly unseen pairs."""
-    path = ROOT / entry["checkpoint"]
     raw = json.loads((ROOT / entry["source"]).read_bytes())
-    meta = json.loads(path.with_suffix(".meta.json").read_bytes())
-    if meta["config"] != raw["config"] or meta["step"] != raw["steps_executed"]:
+    meta = json.loads(sidecar.read_bytes())
+    if (meta["config"] != raw["config"] or meta["step"] != raw["steps_executed"]
+            or entry["split"] != raw["config"]["task"] or sha256(path.read_bytes()).hexdigest() != entry["sha256"]):
         raise ValueError(f"Unmatched checkpoint metadata: {path}")
     state = torch.load(path, weights_only=True, map_location="cpu")
     w = {name: value.double() for name, value in state.items()}
@@ -106,7 +128,7 @@ def score(entry):
         raise ValueError(f"Nonfinite logits: {path}")
     pred = logits.argmax(1)
     ok = pred == y
-    row = dict(id=path.stem, step=meta["step"])
+    row = dict(id=raw["run_id"], step=meta["step"])
     for name, ids in (("train", train), ("test", test)):
         expected = raw["eval_history"][-1][name + "_acc"] * len(ids)
         row[name] = dict(n=len(ids), correct=int(ok[ids].sum()), expected=round(expected))
@@ -136,10 +158,12 @@ def score(entry):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--freeze", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--freeze", action="store_true")
+    mode.add_argument("--public", action="store_true", help="Only the selected models available on the Hub")
     parser.add_argument("--output", type=Path, default=ROOT / "build/january-scores.json")
     args = parser.parse_args()
-    manifest = list(selection())
+    manifest = json.loads(SELECTION.read_bytes()) if args.public else list(selection())
     target = SELECTION if args.freeze else args.output
     if target.exists():
         raise FileExistsError(target)
@@ -148,11 +172,14 @@ if __name__ == "__main__":
     else:
         if manifest != json.loads(SELECTION.read_bytes()):
             raise ValueError("Selected weights or task changed")
-        import torch
         if torch.version.cuda or torch.version.hip:
             raise RuntimeError("Install the CPU-only wheel")
+        files = list(public_files(manifest)) if args.public else [
+            (s, ROOT / s["checkpoint"], (ROOT / s["checkpoint"]).with_suffix(".meta.json")) for s in manifest]
+        if not files:
+            raise ValueError("No matching checkpoints")
         with torch.inference_mode():
-            payload = dict(torch=str(torch.__version__), runs=list(map(score, manifest)))
+            payload = dict(torch=str(torch.__version__), runs=[score(*f) for f in files])
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("x", encoding="utf8") as file:
         json.dump(payload, file, allow_nan=False, indent=2)

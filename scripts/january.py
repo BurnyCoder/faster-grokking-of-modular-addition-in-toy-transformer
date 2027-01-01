@@ -60,6 +60,7 @@ def reconstruct(path):
     # Keep the terminal observation even off cadence so censoring is unchanged.
     regular = [(t, a) for t, a in pairs if t in scheduled or t == end]
     row = dict(id=path.stem, seed=train["seed"], task=task["name"], fraction=task["train_fraction"],
+               log=log.name, source=path.relative_to(ROOT).as_posix(),
                evaluations=len(history), end=end, budget=cap, horizon=span,
                logged=len(logged), log_agrees=bool(logged) and all(printed.get(t) == (a,b) for t,a,b in logged),
                missing_scheduled=len(scheduled.difference(clocks)),
