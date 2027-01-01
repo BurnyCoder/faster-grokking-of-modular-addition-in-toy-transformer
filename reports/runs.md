@@ -34,6 +34,8 @@ The corrected monitoring policy changes when transient failures can be detected.
 
 ## Future experiments
 
+The frozen Campaign v2 schedule, resource budget, and strict `results/v2/` namespace are defined in [preregistration-v2.md](preregistration-v2.md) and [runs-v2.md](runs-v2.md).
+
 Use the [retraining handoff](reviews/record-verification.md#handoff-for-retraining) before running any cells. The [current training loop](../src/fastgrok/trainer.py) measures full training accuracy after each update and continues past the first verified interval. Its follow-up and timing differ from the screening runs. Use a separate output root and version the full comparison.
 
 The following rows retain the proposed schedule from the [study protocol](preregistration.md) and [historical matrix](https://github.com/BurnyCoder/faster-grokking-of-modular-addition-in-toy-transformer/blob/6e787db2fc44dc035f4628dce78a4bab738daaf8/reports/runs.md). No row is an archived result. Freeze exact configurations, run order, eligibility criteria and hardware before executing.
