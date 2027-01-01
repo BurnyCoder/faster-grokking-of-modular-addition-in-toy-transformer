@@ -113,7 +113,13 @@ def compute_stability_metrics(
     # New runs have an independent training monitor. Historical runs must use
     # only the observed joint evaluations, with no interpolation between them.
     if first_train_99_step is not None:
-        if not 0 <= first_train_99_step <= max_step or (t_train_99 is not None and first_train_99_step > t_train_99):
+        # An earlier off-grid crossing is possible. An on-grid crossing must
+        # agree with the recorded full-split accuracy at that very update.
+        if (
+            not 0 <= first_train_99_step <= max_step
+            or (t_train_99 is not None and first_train_99_step > t_train_99)
+            or (first_train_99_step in steps and first_train_99_step != t_train_99)
+        ):
             raise ValueError("Training monitor crossing conflicts with the evaluation history")
         t_train_99 = first_train_99_step
     t_first_95 = next((s for s, a in zip(steps, te_accs) if a >= 0.95 and s <= search_budget), None)
