@@ -57,6 +57,25 @@ def test_readme_distinguishes_updates_from_verification_before_figures():
     assert "incomplete" in intro.lower() and "confirmation" in intro.lower()
 
 
+def test_readme_marks_metric_directions_without_ranking_settings_or_diagnostics():
+    """Keep the key above the results and check each column when tables regenerate."""
+    readme = read("README.md")
+    intro = readme.split("<!-- AUTO:ADDITION_SUMMARY:START -->")[0].lower()
+    assert "↓ lower is better" in intro and "↑ higher is better" in intro
+    for tag, lower in {
+        "ADDITION_SUMMARY": {"Median (↓ lower is better)"},
+        "TLDR_VERDICT": {"Steps to target by seed", "Median steps", "Median seconds", "Runs with collapse"},
+        "STAGE4_POWER50_TABLE": {"Sustained steps", "Restricted mean", "Median seconds¹", "DNF", "Runs with collapse"},
+        "STAGE3_3SEED_TABLE": {"Rank", "Steps by seed", "Median steps", "Mean steps", "Median seconds", "Seeds with collapse"},
+        "STAGE1_SAMPLES": set(),
+        "PUBLIC_MODELS": {"Steps to sustained accuracy"},
+    }.items():
+        block = readme.split(f"<!-- AUTO:{tag}:START -->")[1].split("<!-- AUTO:")[0]
+        header = next(line for line in block.splitlines() if line.startswith("|"))
+        assert {cell.strip().removesuffix(" ↓") for cell in header.split("|") if "↓" in cell} == lower
+        assert "↑" not in header
+
+
 def test_readme_credits_each_generated_method():
     """A row copied out of a long table should still identify whose work it shows."""
     readme = read("README.md")
