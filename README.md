@@ -4,9 +4,9 @@
 
 ## Did our recipes beat the baselines?
 
-**Our recipe B needed fewer updates than the selected [Muon baseline (prior work)](https://github.com/KellerJordan/Muon) in both complete addition comparisons. Our recipe A won on two layers and lost on one.** On one layer, [Vyas et al.’s SOAP baseline](https://arxiv.org/abs/2409.11321) also placed [between our two recipes](#selected-screening-triplets-on-one-layer-addition) in median updates.
+**Recipe B needed fewer median updates than the selected [Muon baseline](https://github.com/KellerJordan/Muon) in both complete addition comparisons.** Recipe A needed more than Muon on one layer and the fewest of the three on two layers. On one layer, [Vyas et al.’s SOAP baseline](https://arxiv.org/abs/2409.11321) also placed [between our two recipes](#selected-screening-triplets-on-one-layer-addition) in median updates.
 
-**Jordan et al.’s Muon baseline finished verification sooner than either of our recipes in both comparisons.** Our recipe B was quickest to reach sustained 99% accuracy on unseen examples. The extra training needed to check that the score held reversed the ranking.
+**In recorded training seconds, B reached the start of the qualifying interval soonest in both comparisons. Muon finished verification soonest.** These medians exclude separate evaluation and diagnostic work. The [seed sensitivity check](reports/generated/january.md#sensitivity-to-individual-seeds) shows that the direction of B’s comparisons with Muon survives dropping any one seed. A’s one-layer update comparison changes direction when one seed is omitted.
 
 > **↓ Lower is better** for steps and seconds to target, loss, failure rate and collapse rate.<br>
 > **↑ Higher is better** for held-out accuracy and the share of runs that meet the target.<br>
@@ -28,6 +28,12 @@ Verification required at least 99% accuracy at every check for another **5,000 u
 **How to read the table.** Bold marks the lowest (best) median in each row. Percentages in parentheses show the change in [median updates](reports/generated/paired.md#trace-each-comparison) against the selected Muon baseline (prior work). **Fewer updates are better. More are worse.** [Training seconds](reports/generated/verification.md) exclude evaluation and diagnostics.
 
 **Screening only.** We tuned and compared settings on the same three seeds. [Independent confirmation is pending](reports/runs.md#future-experiments).
+
+**What needs new training?** The two-layer model uses a different residual connection from the published reference models. Historical runs also used different rules for detecting drops. [A matched rerun](reports/reviews/2027-01-01-independent.md#handoff-for-retraining) is needed for direct replication, stability and speed claims. The [January review](reports/reviews/2027-01-01-independent.md) evaluates each registered hypothesis separately.
+
+<!-- AUTO:JANUARY:START -->
+**[Independent CPU check](reports/generated/january.md#independent-predictions-and-swaps).** The final correct counts matched for all 15 selected models. The Fourier check also shows why a pattern in the scores can be misleading. For the Harmonic model with exponent one, 93.3% of score variation followed the modular sum, yet only 25.1% of held-out answers were correct. Swapping the operands changed its answer for 0 of 3,094 pairs with both orders unseen. It got both orders right for only 759 pairs.
+<!-- AUTO:JANUARY:END -->
 
 **Incomplete comparison.** On [two layers with 30% of the table](reports/generated/stage4_power30_table.md), each of our recipes qualified on both available seeds. The Muon baseline (prior work) qualified on only one, so we withhold its median.
 

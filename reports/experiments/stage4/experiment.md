@@ -1,5 +1,9 @@
 # Stage 4 · Different tasks and initializations
 
+The [independent two-layer results](../../generated/january.md) separate
+verification from onset and show how the timing order depends on the seed.
+Direct replication requires [matched architecture and monitoring](../../reviews/2027-01-01-independent.md#handoff-for-retraining).
+
 [Raw records](../../../results/stage4/) · [Per-setting results](../../generated/configurations.md) · [Lessons](learnings.md) · [Technical review](../../reviews/technical-audit.md)
 
 The standard historical “Power 2L” models use a **local two-layer pre-normalization architecture**. Their attention residual adds the unnormalized input. [Grokfast](https://github.com/ironjr/grokfast/blob/93b2248e351d4bb9e4dda8ac32a6999b8970404b/main.py#L16-L40) adds a normalized input, and the [original OpenAI model](https://github.com/openai/grok/blob/3d64b1d8c1d595dd8ebdb7771998823f1b14c7b3/grok/transformer.py#L201-L236) uses post-normalization. These experiments trained separate models from scratch for each task. They measure how well training recipes work after retuning, with no transfer of learned weights between tasks.

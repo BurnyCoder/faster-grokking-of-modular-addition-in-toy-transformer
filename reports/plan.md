@@ -13,6 +13,12 @@ Can one training recipe reach and maintain high held-out accuracy in fewer updat
 
 ## Publication and verification
 
+The [January protocol](january-protocol.md) specifies independent record checks
+and selected CPU inference. The [review](reviews/2027-01-01-independent.md) and
+[results](generated/january.md) identify conclusions that depend on the sampled
+seeds, observation frequency or reference implementation. The procedure does
+not add confirmation seeds.
+
 Regenerate tables, figures, architecture and training diagrams, the short illustrated summary, poster, animated comparison, manuscript and static explorer from common data. Verify links, axes, denominators, captions and examples against individual run records. Keep the [live dashboard](../src/fastgrok/dashboard_server.py) distinct from the static explorer. Publish the report and links to the paper, data, website and checkpoint cards with an explicit screening-only interpretation. Track delivered artifacts and unfinished work in [progress](progress.md) and the [README](../README.md).
 
 ## Future experiments

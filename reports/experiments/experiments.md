@@ -1,5 +1,11 @@
 # Experimental record
 
+The [January verification](../reviews/2027-01-01-independent.md) reconstructs
+observed windows from the raw histories. The [additional measurements](../generated/january.md)
+cover selected final checkpoints, swapping operand order, omitting matched
+seeds and varying which recorded evaluations count. They provide no new
+training seeds.
+
 ## What the models learned
 
 The models see two inputs and predict one entry in a finite table. For addition the answer wraps around at the modulus, like hours on a clock. A model can fit its examples long before it predicts other entries reliably. The question here is whether changing the training algorithm shortens that delay and keeps accuracy high. A rapid transition with little delay may be ordinary fast generalization. [Power et al.](https://arxiv.org/abs/2201.02177) use grokking for delayed generalization.
