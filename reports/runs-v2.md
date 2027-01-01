@@ -27,7 +27,7 @@
 
 | Stage ID | Status | Task & Architecture | Seeds | Runs | Budget (`Search + H_min`) | Est. GPU Time | Purpose & Hypotheses |
 |---|---|---|---|---:|---|---:|---|
-| `v2_s4r_diag` | Planned | Nanda 1L `p=113` 30% FB (`Go-MUON SVD stock_ce`) | `101` (3× default + 2× deterministic) | 5 | `5,000 + 5,000` | ~0.7 h | Diagnose historical `S2-02` vs `S3-00` seed-101 repeat disagreement |
+| `v2_s4r_diag` | **Done (5/5)** | Nanda 1L `p=113` 30% FB (`Go-MUON SVD stock_ce`) | `101` (3× default + 2× deterministic) | 5 | `5,000 + 5,000` | 1.30 h actual | **Solved:** Default CUDA nondeterminism flipped 1/3 runs (`DNF/50 col` vs `T_s99=910/0 col`); deterministic CUDA was 100% bitwise identical (`DNF/73 col`) |
 | `v2_s4r_nanda` | Planned | Nanda 1L `p=113` 30% FB (13 symmetric configs) | `101–103` | 39 | `10,000 + 5,000` | ~5.5 h | Equal-coverage v2 screening (Cand A ± clip, Cand B ± clip, Muon, SOAP 3e-3/6e-3, C-Muon, Go-MUON SVD, Lean5, Lion+Clip, AdamW ± clip) |
 | `v2_s4r_power` | Planned | Power 2L `grokfast` `p=97` (50% BS=512, 30% BS=512, 50% FB) | `101–103` | 54 | `6k/10k + 5k` | ~7.5 h | Symmetric v2 screening & missing Stage 4b2 cells on upstream `grokfast` block |
 | `v2_s4r_noncomm` | Planned | Power 2L `grokfast`: `S5` (50% BS=960) & `mod_div` (50% BS=512) | `101–103` | 36 | `15k/10k + 5k` | ~4.5 h | Tune Goldilocks AdamW comparator + Cand A/B/Muon on non-abelian & order-sensitive tasks |

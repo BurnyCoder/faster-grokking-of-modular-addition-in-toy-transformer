@@ -12,6 +12,11 @@ Global context:
 
 from __future__ import annotations
 
+import os
+
+# Must be set before torch/cuBLAS initialization so deterministic_algorithms=True works cleanly.
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+
 import argparse
 import json
 import subprocess
@@ -42,7 +47,7 @@ def _v2_train(
     mech_eval_every: int = 1_000,
     save_checkpoint: bool = False,
     save_milestone_checkpoints: bool = False,
-    deterministic_algorithms: bool = False,
+    deterministic_algorithms: bool = True,
     dashboard_url: str | None = None,
     v2_root: Path = DEFAULT_V2_ROOT,
 ) -> TrainConfig:

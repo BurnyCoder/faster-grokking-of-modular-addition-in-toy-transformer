@@ -1,5 +1,17 @@
 # Progress and remaining experiments
 
+## Campaign v2 · Active Execution (`2027-01-01`)
+
+- **Phase A (Protocol Freeze, Core Infrastructure & Pre-Run Audit) — DONE** (merged to `main` via PR #17, `5ee703f`):
+  - Locked [preregistration-v2.md](preregistration-v2.md) and [runs-v2.md](runs-v2.md), reviewed in [v2_review_01_protocol.md](reviews/v2_review_01_protocol.md).
+  - Implemented periodic atomic crash-recovery checkpoints (`.resume.*`), cryptographic `init_weight_sha256` / `split_indices_sha256` / `git_commit` provenance, separated wall clocks (`train`/`eval`/`mech`/`end_to_end`), `test_acc_no_rev` + `split_mode="unordered"`, `openai_postln` architecture, exact optimizer ablation switches (`kfac_pre_normalize_b`, `angular_radial_wd`, `angular_warmup_radial`, `cautious_rescale`, `row_clip_skip_pos`, `haar_correct`), fixed-frequency causal Fourier interventions, paired confirmatory statistics ([stats.py](../src/fastgrok/stats.py)), interleaved RTX 5070 timing benchmark ([benchmark_timing.py](../scripts/benchmark_timing.py)), and locked Stage 6 runner ([run_v2.py](../scripts/run_v2.py)).
+  - Verified with 116 CPU tests + 20 CUDA tests + RTX 5070 timing smoke test (fixing a CUDAGraph host-copy bug in `polar_factor`), reviewed in [v2_review_02_code.md](reviews/v2_review_02_code.md).
+- **Phase B (`v2_s4r_diag`, 5/5 DONE; `v2_s4r_nanda`, 39 runs NEXT)** on local NVIDIA GeForce RTX 5070 Laptop GPU (`8,151 MiB` VRAM, TF32 disabled, `381 MiB` peak VRAM, `2.09 GiB` RAM, \$0.00 cost), streaming live to `http://127.0.0.1:8777`.
+  - **Completed v2 runs:** `5 / ~860` planned (`v2_s4r_diag` 5/5 complete in 77.9 min).
+  - **Key finding (`v2_s4r_diag`):** Solved the historical `S2-02` vs `S3-00` seed-101 disagreement ([v2_stage4r/experiment.md](experiments/v2_stage4r/experiment.md)). Default CUDA diverged by `~6e-5` by step 10 and flipped `default_rep3` from `DNF (50 low evals)` to `T_s99=910 (0 collapses)`; `deterministic_algorithms=True` produced 100% bitwise-identical trajectories across all 10,000 steps (`DNF, 73 low evals`).
+  - **Next running:** `v2_s4r_nanda` (39 symmetric Nanda 1L screening runs on `{101, 102, 103}`, est. ~5–6 hours).
+  - **Confirmation seeds `{0..19}`:** Strictly untouched (`0` runs) pending Stage 4R + Stage 5 completion and `v2-pre-confirmation-lock`.
+
 ## 1 January 2027 · Independent review
 
 The [January protocol](january-protocol.md) covered the original histories, selective CPU inference and publication corrections. See the [checks by run](generated/january.md), [review and remaining experiments](reviews/2027-01-01-independent.md) and [public reproduction limits](../docs/reproduction.md#reproduce-the-january-2027-audit). Omitting a seed can reverse the one-layer step comparison for A. B retained its advantage over Muon in updates, while Muon retained the lower training counter at verification. These are development results. No confirmation pair, new study training run or GPU timing was added. The audit used local CPU resources. No paid compute job or waiting period remains.
