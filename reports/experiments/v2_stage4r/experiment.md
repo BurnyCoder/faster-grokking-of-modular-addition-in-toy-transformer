@@ -53,3 +53,48 @@
 
 **Summary:** Under symmetric v2 screening, `AngularMuown` (`640` median steps, `0/3` collapses) and `C-Muon` (`650` median steps, `0/3` collapses) both cut steps by ~42% vs. the fastest stable baselines (`SOAP lr=3e-3` at `1,100` steps and `Muon PE5` at `1,110` steps), while `Muon` holds the fastest verification clock (`161.6s` training / `202.7s` E2E) closely followed by `C-Muon` (`165.4s` / `205.7s`) and `AngularMuown` (`172.7s` / `210.6s`).
 
+---
+
+## 3. `v2_s4r_power` — Symmetric 3-Seed Upstream `grokfast` 2-Layer Screening (`60/60` Complete)
+
+**Setup:** Upstream `grokfast` 2-layer block (`LN(x) + A(LN(x))`, `nn.MultiheadAttention` init, $p=97$, 422,784 params), full-budget every-step post-update training monitor, deterministic CUDA (`CUBLAS_WORKSPACE_CONFIG=:4096:8`), RTX 5070 Laptop GPU (`168–642 MiB` peak VRAM, \$0.00 cost). Includes auto-resumed Run `[36/60]` (`V2-S4R-P2L30_base_adamw_lr1e3_wd10_s101`) recovered seamlessly from its periodic atomic `.resume.pt` snapshot after a server restart.  
+**Cryptographic Pairing Verified:** Every `(regime, seed)` group certified a single unique `(init_weight_sha256, split_indices_sha256)`:
+- `P2L50` & `P2L50FB`: `101` (`52560f7d05 / 78b67a0ec5`), `102` (`3fb7ef3d86 / b752d96d7d`), `103` (`634cda6769 / 63efe02489`)
+- `P2L30`: `101` (`52560f7d05 / 6d1682f308`), `102` (`3fb7ef3d86 / ba1eaa329f`), `103` (`634cda6769 / 415bc866ab`)
+
+### 3A. `P2L50` (`50%` split, `BS=512`, `6,000 + 5,000 = 11,000` steps)
+
+| Configuration | `T_f99` (101/102/103) ↓ | `T_s99` (101/102/103) ↓ | Med `T_s99` ↓ | Med `W_s99` / `W_ver99` ↓ | Low Evals (`<95%`) ↓ | Collapse Runs ↓ | Collapse Probe Acc ↑ |
+|---|---|---|---:|---:|---|---:|---|
+| **AngularMuown (no-clip)** | `220 / 270 / 290` | `240 / 270 / 1520` | **270** | `19.1s / 280.4s` | `4 / 17 / 195` | 3/3 | `1.00 / 1.00 / 0.99` |
+| **AngularMuown + RowClip(1.75)** | `220 / 270 / 290` | `240 / 270 / 1520` | **270** | `13.3s / 287.9s` | `4 / 17 / 195` | 3/3 | `1.00 / 1.00 / 0.99` |
+| **Muon (PE5, lr=0.06, wd=0.10)** | `380 / 410 / 1240` | `620 / 960 / 2600` | **960** | `35.9s / 252.3s` | **`0 / 0 / 0`** | **0/3** | `—` |
+| Muon (PE5, lr=0.03, wd=0.10) | `720 / 620 / 790` | `2950 / DNF / 2650` | 2,950 | `—` | `0 / 0 / 0` | 0/3 | `—` |
+| C-Muon (PE5, lr=0.03, wd=0.10) | `460 / 710 / 620` | `DNF / DNF / DNF` | DNF | `—` | `0 / 0 / 0` | 0/3 | `—` |
+| Lion + RowClip(1.75) (lr=1e-3, wd=0) | `1570 / 2400 / 3150` | `DNF / DNF / DNF` | DNF | `—` | `0 / 0 / 0` | 0/3 | `—` |
+| Go-MUON (PE5, lr=0.04, wd=0.25) + Clip | `150 / 150 / 160` | `DNF / DNF / DNF` | DNF | `—` | `36 / 53 / 350` | 3/3 | `1.00 / 1.00 / 1.00` |
+| Go-MUON (PE5, lr=0.04, wd=0.25, no-clip) | `150 / 150 / 160` | `DNF / DNF / DNF` | DNF | `—` | `23 / 53 / 363` | 3/3 | `0.98 / 0.99 / 1.00` |
+| SOAP (lr=3e-3, wd=1.0) | `290 / 290 / 260` | `DNF / DNF / DNF` | DNF | `—` | `873 / 884 / 700` | 3/3 | `0.99 / 0.99 / 1.00` |
+| AdamW (lr=1e-3, wd=1.0) | `1130 / 1330 / 1250` | `DNF / DNF / DNF` | DNF | `—` | `561 / 404 / 502` | 3/3 | `0.99 / 0.99 / 0.99` |
+
+### 3B. `P2L30` (`30%` split, `BS=512`, `10,000 + 5,000 = 15,000` steps)
+
+| Configuration | `T_f99` (101/102/103) ↓ | `T_s99` (101/102/103) ↓ | Med `T_s99` ↓ | Med `W_s99` / `W_ver99` ↓ | Low Evals (`<95%`) ↓ | Collapse Runs ↓ | Collapse Probe Acc ↑ |
+|---|---|---|---:|---:|---|---:|---|
+| **AngularMuown (no-clip)** | `670 / 850 / 690` | `740 / 850 / 760` | **760** | `45.0s / 323.2s` | `62 / 60 / 76` | 3/3 | `1.00 / 0.98 / 1.00` |
+| **AngularMuown + RowClip(1.75)** | `670 / 850 / 690` | `740 / 850 / 760` | **760** | `43.7s / 305.5s` | `62 / 60 / 76` | 3/3 | `1.00 / 0.98 / 1.00` |
+| Muon (PE5, lr=0.03, wd=0.10) | `1700 / 2350 / 5550` | `3550 / 4750 / DNF` | 4,750 | `—` | **`0 / 0 / 0`** | **0/3** | `—` |
+| Lion + RowClip(1.75) | `7400 / 7200 / 6950` | `DNF / DNF / DNF` | DNF | `—` | `0 / 0 / 0` | 0/3 | `—` |
+| Go-MUON (PE5, lr=0.04) + Clip | `520 / 500 / 490` | `DNF / DNF / DNF` | DNF | `—` | `401 / 347 / 382` | 3/3 | `1.00 / 1.00 / 1.00` |
+| AdamW (lr=1e-3, wd=1.0) | `2900 / 2950 / 2900` | `DNF / DNF / DNF` | DNF | `—` | `486 / 500 / 736` | 3/3 | `1.00 / 1.00 / 1.00` |
+
+### 3C. `P2L50FB` (`50%` split, `Full-Batch`, `6,000 + 5,000 = 11,000` steps)
+
+| Configuration | `T_f99` (101/102/103) ↓ | `T_s99` (101/102/103) ↓ | Med `T_s99` ↓ | Med `W_s99` / `W_ver99` ↓ | Low Evals (`<95%`) ↓ | Collapse Runs ↓ | Collapse Probe Acc ↑ |
+|---|---|---|---:|---:|---|---:|---|
+| **AngularMuown (no-clip)** | `290 / 550 / 320` | `310 / 900 / 320` | **320** | `21.5s / 342.1s` | `23 / 276 / 129` | 3/3 | `0.99 / 1.00 / 1.00` |
+| Muon (PE5, lr=0.03, wd=0.10) | `660 / 970 / 660` | `DNF / 1500 / 1500` | 1,500 | `—` | `91 / 268 / 67` | 3/3 | `0.83 / 0.98 / 0.97` |
+| Go-MUON (PE5, lr=0.04) + Clip | `260 / 240 / 250` | `DNF / DNF / DNF` | DNF | `—` | `121 / 123 / 111` | 3/3 | `0.99 / 1.00 / 0.99` |
+| AdamW (lr=1e-3, wd=1.0) | `1150 / 1450 / 1500` | `DNF / DNF / DNF` | DNF | `—` | `389 / 321 / 350` | 3/3 | `0.99 / 0.99 / 0.99` |
+
+
