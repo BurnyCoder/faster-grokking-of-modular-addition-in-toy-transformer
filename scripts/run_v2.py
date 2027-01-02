@@ -393,8 +393,101 @@ def build_v2_s4r_noncomm(dashboard_url: str | None = None, v2_root: Path = DEFAU
 
 
 # ---------------------------------------------------------------------------
-# Stage 5: Causal Component Ablations (H6) + Polar Express Step Sweep (H3a)
+# Stage 5: Readout Stability (v2_s5_00) + Causal Ablations (H6) + PE Sweep (H3a)
 # ---------------------------------------------------------------------------
+
+
+def build_v2_s5_00_readout(dashboard_url: str | None = None, v2_root: Path = DEFAULT_V2_ROOT) -> list[ExperimentConfig]:
+    """Close Review #3 Gaps 1-3 on seeds {101, 102, 103} prior to Stage 5 ablations & Stage 6 lock.
+
+    Global context:
+        Stage 4R (`v2_s4r_power` + `v2_s4r_noncomm`) revealed that under the upstream `grokfast` 2L block
+        (`LN(x) + A(LN(x))`), AdamW at `lr in {1e-3, 3e-3}, wd=1.0` and `Go-MUON`/`AngularMuown` with
+        `aux_lr=1e-3` undergo severe readout/LayerNorm slingshots even though frozen-feature float64
+        linear probes stay 95%-100% accurate during collapse. This targeted 42-run stage tests:
+          1. Gap 1: Lower-LR (`3e-4, wd=1.0`) and lower-WD (`1e-3, wd=0.3`) Goldilocks AdamW comparators.
+          2. Gap 2: Causal readout-branch intervention (`aux_lr: 1e-3 -> 3e-4`) on `AngularMuown` and
+             `Go-MUON` (at both matched `lr=0.04` and moderated `lr=0.02`).
+          3. Gap 3: Missing `Muon (PE5, lr=0.06, wd=0.10)` comparator on `P2L30`.
+    """
+    cfgs: list[ExperimentConfig] = []
+
+    # 1. Power 2L (grokfast) 50% BS=512 (5 configs x 3 seeds = 15 runs; matched 6k+5k budget to Stage 4R)
+    p50_opts: list[tuple[str, str, OptimizerConfig]] = [
+        ("angmuown_auxlr3e4", "Readout-Test: AngularMuown (PE5, lr=0.06, aux_lr=3e-4, wd=0.10)",
+         OptimizerConfig(name="angular_muown", lr=0.06, aux_lr=3e-4, weight_decay=0.10, aux_weight_decay=0.5, momentum=0.95, angular_c=1e-3, polar_method="polar_express", polar_steps=5)),
+        ("gomuon_lr004_auxlr3e4_clip175", "Readout-Test: Go-MUON (PE5, lr=0.04, aux_lr=3e-4, wd=0.25) + RowClip(1.75)",
+         OptimizerConfig(name="go_muon", lr=0.04, aux_lr=3e-4, weight_decay=0.25, aux_weight_decay=0.5, momentum=0.8, kfac_refresh_k=4, polar_method="polar_express", polar_steps=5, row_clip_max_norm=1.75)),
+        ("gomuon_lr002_auxlr3e4_clip175", "Readout-Test: Go-MUON (PE5, lr=0.02, aux_lr=3e-4, wd=0.25) + RowClip(1.75)",
+         OptimizerConfig(name="go_muon", lr=0.02, aux_lr=3e-4, weight_decay=0.25, aux_weight_decay=0.5, momentum=0.8, kfac_refresh_k=4, polar_method="polar_express", polar_steps=5, row_clip_max_norm=1.75)),
+        ("adamw_lr3e4_wd10", "Goldilocks: AdamW (lr=3e-4, wd=1.0)",
+         OptimizerConfig(name="adamw", lr=3e-4, weight_decay=1.0)),
+        ("adamw_lr1e3_wd03", "Goldilocks: AdamW (lr=1e-3, wd=0.3)",
+         OptimizerConfig(name="adamw", lr=1e-3, weight_decay=0.3)),
+    ]
+    for seed in (101, 102, 103):
+        for slug, label, opt in p50_opts:
+            cfgs.append(
+                _power_cfg(
+                    f"V2-S5-00-P2L50_{slug}_s{seed}",
+                    "v2_s5_00_readout", "control", f"P2L50(grokfast): {label}", opt,
+                    seed=seed, train_fraction=0.50, batch_size=512, power_architecture="grokfast",
+                    search_budget=6_000, stability_horizon=5_000,
+                    dashboard_url=dashboard_url, v2_root=v2_root,
+                )
+            )
+
+    # 2. Power 2L (grokfast) 30% BS=512 (3 configs x 3 seeds = 9 runs; matched 10k+5k budget to Stage 4R)
+    p30_opts: list[tuple[str, str, OptimizerConfig]] = [
+        ("muon_lr006_wd010", "Gap3-Comp: Muon (PE5, lr=0.06, aux_lr=1e-3, wd=0.10)",
+         OptimizerConfig(name="muon", lr=0.06, aux_lr=1e-3, weight_decay=0.10, aux_weight_decay=0.5, momentum=0.95, polar_method="polar_express", polar_steps=5)),
+        ("angmuown_auxlr3e4", "Readout-Test: AngularMuown (PE5, lr=0.06, aux_lr=3e-4, wd=0.10)",
+         OptimizerConfig(name="angular_muown", lr=0.06, aux_lr=3e-4, weight_decay=0.10, aux_weight_decay=0.5, momentum=0.95, angular_c=1e-3, polar_method="polar_express", polar_steps=5)),
+        ("adamw_lr3e4_wd10", "Goldilocks: AdamW (lr=3e-4, wd=1.0)",
+         OptimizerConfig(name="adamw", lr=3e-4, weight_decay=1.0)),
+    ]
+    for seed in (101, 102, 103):
+        for slug, label, opt in p30_opts:
+            cfgs.append(
+                _power_cfg(
+                    f"V2-S5-00-P2L30_{slug}_s{seed}",
+                    "v2_s5_00_readout", "control", f"P2L30(grokfast): {label}", opt,
+                    seed=seed, train_fraction=0.30, batch_size=512, power_architecture="grokfast",
+                    search_budget=10_000, stability_horizon=5_000,
+                    dashboard_url=dashboard_url, v2_root=v2_root,
+                )
+            )
+
+    # 3. ModDiv97 & S5 (grokfast) readout intervention + Goldilocks AdamW (3 configs x 2 tasks x 3 seeds = 18 runs)
+    noncomm_opts: list[tuple[str, str, OptimizerConfig]] = [
+        ("angmuown_auxlr3e4", "Readout-Test: AngularMuown (PE5, lr=0.06, aux_lr=3e-4, wd=0.10)",
+         OptimizerConfig(name="angular_muown", lr=0.06, aux_lr=3e-4, weight_decay=0.10, aux_weight_decay=0.5, momentum=0.95, angular_c=1e-3, polar_method="polar_express", polar_steps=5)),
+        ("adamw_lr3e4_wd10", "Goldilocks: AdamW (lr=3e-4, wd=1.0)",
+         OptimizerConfig(name="adamw", lr=3e-4, weight_decay=1.0)),
+        ("adamw_lr1e3_wd03", "Goldilocks: AdamW (lr=1e-3, wd=0.3)",
+         OptimizerConfig(name="adamw", lr=1e-3, weight_decay=0.3)),
+    ]
+    for seed in (101, 102, 103):
+        for slug, label, opt in noncomm_opts:
+            cfgs.append(
+                _power_cfg(
+                    f"V2-S5-00-MODDIV_{slug}_s{seed}",
+                    "v2_s5_00_readout", "control", f"ModDiv97(grokfast): {label}", opt,
+                    seed=seed, task_name="mod_div_power", modulus=97, train_fraction=0.50, batch_size=512,
+                    power_architecture="grokfast", search_budget=10_000, stability_horizon=5_000,
+                    dashboard_url=dashboard_url, v2_root=v2_root,
+                )
+            )
+            cfgs.append(
+                _power_cfg(
+                    f"V2-S5-00-S5_{slug}_s{seed}",
+                    "v2_s5_00_readout", "control", f"S5(grokfast): {label}", opt,
+                    seed=seed, task_name="s5_power", modulus=120, train_fraction=0.50, batch_size=960,
+                    power_architecture="grokfast", search_budget=15_000, stability_horizon=5_000,
+                    dashboard_url=dashboard_url, v2_root=v2_root,
+                )
+            )
+    return cfgs
 
 
 def build_v2_s5_01_ablations(dashboard_url: str | None = None, v2_root: Path = DEFAULT_V2_ROOT) -> list[ExperimentConfig]:
@@ -804,6 +897,7 @@ V2_STAGE_REGISTRY: dict[str, Callable[..., list[ExperimentConfig]]] = {
     "v2_s4r_nanda": build_v2_s4r_nanda,
     "v2_s4r_power": build_v2_s4r_power,
     "v2_s4r_noncomm": build_v2_s4r_noncomm,
+    "v2_s5_00_readout": build_v2_s5_00_readout,
     "v2_s5_01_ablations": build_v2_s5_01_ablations,
     "v2_s5_02_pe_sweep": build_v2_s5_02_pe_sweep,
     "v2_s6_01_nanda": build_v2_s6_01_nanda,

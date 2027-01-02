@@ -270,6 +270,10 @@ def test_v2_stage_runner_enforces_lock_manifest_and_separate_namespace(tmp_path:
     assert len(nanda_cfgs) == 39
     assert {c.train.seed for c in nanda_cfgs} == {101, 102, 103}
 
+    readout_cfgs = run_v2.build_v2_s5_00_readout(v2_root=tmp_path)
+    assert len(readout_cfgs) == 42
+    assert {c.train.seed for c in readout_cfgs} == {101, 102, 103}
+
     ablation_cfgs = run_v2.build_v2_s5_01_ablations(v2_root=tmp_path)
     assert {c.train.seed for c in ablation_cfgs} == {101, 102, 103, 104, 105}
 
