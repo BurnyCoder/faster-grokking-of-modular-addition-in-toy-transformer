@@ -97,4 +97,36 @@
 | Go-MUON (PE5, lr=0.04) + Clip | `260 / 240 / 250` | `DNF / DNF / DNF` | DNF | `—` | `121 / 123 / 111` | 3/3 | `0.99 / 1.00 / 0.99` |
 | AdamW (lr=1e-3, wd=1.0) | `1150 / 1450 / 1500` | `DNF / DNF / DNF` | DNF | `—` | `389 / 321 / 350` | 3/3 | `0.99 / 0.99 / 0.99` |
 
+---
+
+## 4. `v2_s4r_noncomm` — Non-Abelian $S_5$ & Order-Sensitive Modular Division (`36/36` Complete, 11h 45m)
+
+**Setup:** Upstream `grokfast` 2-layer block, deterministic CUDA, frozen v2 full-budget every-step monitor (`101–103`).  
+**Cryptographic Pairing Verified:** Every `(task, seed)` shared 1 unique `(init_weight_sha256, split_indices_sha256)`:
+- `S5`: `101` (`84f2d40ae9 / aca7080fc3`), `102` (`a23854666b / ee8a1d0422`), `103` (`b70b7bbc5c / f55201d53f`)
+- `MODDIV`: `101` (`52560f7d05 / f6f86ebe28`), `102` (`3fb7ef3d86 / 094044cece`), `103` (`634cda6769 / 2e43ed448a`)
+
+### 4A. $S_5$ Permutation Composition (`50%`, `BS=960`, `15,000 + 5,000 = 20,000` steps)
+
+| Configuration | `T_f99` (101/102/103) ↓ | `T_s99` (101/102/103) ↓ | Med `T_s99` ↓ | Med `W_s99` / `W_ver99` ↓ | Low Evals (`<95%`) ↓ | Collapse Runs ↓ | Collapse Probe Acc ↑ |
+|---|---|---|---:|---:|---|---:|---|
+| **AngularMuown (PE5, lr=0.06, wd=0.10)** | `470 / 680 / 770` | `470 / 700 / 770` | **700** | **`39.8s / 322.9s`** | `0 / 52 / 0` | **1/3** | `— / 0.99 / —` |
+| **Muon (PE5, lr=0.03, wd=0.10)** | `2450 / 1830 / 2100` | `6700 / 1860 / 2300` | 2,300 | `113.1s / 353.3s` | `4 / 0 / 5` | 2/3 | `1.00 / — / 0.99` |
+| Go-MUON (PE5, lr=0.04, wd=0.25) + Clip | `530 / 440 / 790` | `DNF / DNF / DNF` | DNF | `—` | `179 / 186 / 137` | 3/3 | `1.00 / 1.00 / 0.99` |
+| AdamW (lr=1e-3, wd=1.0) | `3600 / 3750 / 3750` | `DNF / DNF / DNF` | DNF | `—` | `1372 / 1597 / 1444` | 3/3 | `1.00 / 1.00 / 1.00` |
+| AdamW (lr=3e-3, wd=1.0) | `1480 / 2900 / 1550` | `DNF / DNF / DNF` | DNF | `—` | `4389 / 6079 / 7512` | 3/3 | `1.00 / 1.00 / 1.00` |
+| AdamW (lr=1e-3, wd=3.0) | `DNF / DNF / DNF` | `DNF / DNF / DNF` | DNF | `—` | `0 / 0 / 0` *(never mem)* | 0/3 | `—` |
+
+### 4B. Modular Division mod 97 (`50%`, `BS=512`, `10,000 + 5,000 = 15,000` steps)
+
+| Configuration | `T_f99` (101/102/103) ↓ | `T_s99` (101/102/103) ↓ | Med `T_s99` ↓ | Med `W_s99` / `W_ver99` ↓ | Low Evals (`<95%`) ↓ | Collapse Runs ↓ | Collapse Probe Acc ↑ |
+|---|---|---|---:|---:|---|---:|---|
+| **AngularMuown (PE5, lr=0.06, wd=0.10)** | `310 / 400 / 460` | `DNF / 400 / 460` | **460** *(2/3)* | `—` | `75 / 242 / 95` | 3/3 | `1.00 / 1.00 / 1.00` |
+| **Muon (PE5, lr=0.03, wd=0.10)** | `590 / 810 / 720` | `590 / 970 / 1160` | **970** *(3/3)* | **`45.5s / 280.5s`** | **`0 / 0 / 0`** | **0/3** | `—` |
+| Go-MUON (PE5, lr=0.04, wd=0.25) + Clip | `180 / 190 / 190` | `DNF / DNF / DNF` | DNF | `—` | `256 / 117 / 125` | 3/3 | `1.00 / 1.00 / 0.98` |
+| AdamW (lr=1e-3, wd=1.0) | `1780 / 2100 / 1980` | `DNF / DNF / DNF` | DNF | `—` | `802 / 577 / 635` | 3/3 | `1.00 / 1.00 / 1.00` |
+| AdamW (lr=3e-3, wd=1.0) | `650 / 590 / 740` | `DNF / DNF / DNF` | DNF | `—` | `1266 / 1807 / 2610` | 3/3 | `0.99 / 0.95 / 0.99` |
+| AdamW (lr=1e-3, wd=3.0) | `DNF / DNF / DNF` | `DNF / DNF / DNF` | DNF | `—` | `0 / 0 / 0` *(never mem)* | 0/3 | `—` |
+
+
 

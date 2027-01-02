@@ -21,4 +21,11 @@
 - **`Muon (PE5, lr=0.06, wd=0.10)` achieves `0/3` collapses in `BS=512`:** On `P2L50`, `Muon (lr=0.06, wd=0.10)` was the ONLY method with `3/3` qualification AND `0/3` collapses across all 11,000 updates (`T_s99=960`, fastest verification time `252.3s`), whereas `AngularMuown` qualified faster (`270` steps) but collapsed late (`3/3`) once the full 11,000-step budget ran out.
 - **Periodic atomic `.resume.pt` crash recovery proved itself in production:** After a server restart during Run `[36/60]`, `run_v2.py --auto-resume` seamlessly recovered from the 3-minute-old atomic snapshot and finished Runs `36–60` cleanly with zero corrupted files.
 
+## Learning 4 (`v2_s4r_noncomm`): Universal Readout-Probe Survival (`95–100%`) & `S5` Dominance of `AngularMuown`
+
+- **Non-abelian $S_5$:** `AngularMuown` (`700` med steps, `3/3` qualified, `W_ver=322.9s`, `1/3` collapsed with `0` drops on seeds `101` & `103`) beat `Muon (lr=0.03)` (`2,300` med steps, `W_ver=353.3s`, `2/3` collapsed) in BOTH steps (`3.3×`) and wall time through verification.
+- **Order-sensitive `mod_div`:** `Muon (lr=0.03)` achieved `3/3` qualification with `0/3` collapses (`970` med steps), whereas `AngularMuown` crossed faster (`310–460`) but suffered late readout slingshots (`3/3` collapsed, `2/3` qualified).
+- **Goldilocks `AdamW` & `grokfast` readout stability gap identified for Stage 5A:** On `grokfast` 2L, `AdamW` at `lr=1e-3/3e-3, wd=1.0` slingshotted continuously (`577–7,512` low evals, `95–100%` probe acc!) while `wd=3.0` failed to memorize (`T_tr99=None`). Before locking `H_1`/`H_5` comparators for Stage 6, Stage 5A (`v2_s5_00_readout_stability`) must test (a) lower `aux_lr=3e-4` on `AngularMuown` & `Go-MUON (lr=0.02)` to test our mechanistic hypothesis that readout AdamW step size drives `grokfast` 2L slingshots, (b) lower `lr=3e-4, wd=1.0` and `lr=1e-3, wd=0.3` for `AdamW` so $H_5$ has a genuinely stable AdamW comparator, and (c) `Muon (lr=0.06, wd=0.10)` on `P2L30`.
+
+
 
